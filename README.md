@@ -31,6 +31,7 @@ sudo apt-get install -y cmake ninja-build qt6-base-dev qt6-multimedia-dev
 
 ## 迁移与协作
 
+- [四人完整协作流程与组长审查手册](docs/TEAM_WORKFLOW.md)
 - [迁移范围、接口与里程碑](docs/MIGRATION.md)
 - [原版回归与验收清单](docs/ACCEPTANCE.md)
 - [成员开始前需要做什么](docs/GETTING_STARTED.md)
