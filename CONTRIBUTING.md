@@ -34,6 +34,8 @@ git switch -c feat/23-character-flip
 
 ## 3. 编码与自检
 
+编码前阅读 [架构规范](docs/ARCHITECTURE.md) 和 [编码与验收规范](docs/CODING_STANDARD.md)。AI 辅助开发同时遵守根目录 [AGENTS.md](AGENTS.md)。新代码执行统一规范，既有代码随任务逐步整理，不批量重构无关内容。
+
 - 只修改本任务涉及的内容；公共接口变化先告知使用方。
 - 编译并运行受影响的功能；关键逻辑有对应测试时运行它。
 - 用 `git diff` 查看差异，排除无关文件、个人路径和临时代码。
