@@ -1,7 +1,13 @@
 # 构建与运行
 
-
 推荐 Qt 6.8.3、C++17、CMake 3.21+，安装 Widgets、Multimedia 和 Qt Test。工程最低支持 Qt 6.4；Linux 系统 Qt 可用于 CI 验证。Windows 推荐 Qt 6.8.3 的 MSVC 2022 64-bit 套件，安装 Visual Studio 2022 的“使用 C++ 的桌面开发”。
+
+首次下载：
+
+```sh
+git clone https://github.com/ningsishuzhuo/Qt-based-project.git
+cd Qt-based-project
+```
 
 Qt Creator：打开根目录 `CMakeLists.txt`，选择匹配编译器的 Qt 6 Kit，构建并运行 `final_project_qt`。
 
@@ -24,3 +30,5 @@ sudo apt-get install -y cmake ninja-build qt6-base-dev qt6-multimedia-dev
 
 构建时自动把 `assets` 复制到程序旁边。程序从自身目录读取资源，不依赖启动终端的工作目录。当前窗口显示原版 Logo，可用 Esc/F4 退出。
 
+
+原素材校验：`python tools/verify_assets.py`（Linux 可用 `python3`）。自动构建记录见仓库 Actions，检查范围是当前骨架，尚不覆盖完整游戏。
