@@ -1,0 +1,23 @@
+name: Qt 迁移任务
+description: 记录一个可以独立验收的迁移任务
+title: '[迁移] '
+body:
+  - type: textarea
+    id: scope
+    attributes:
+      label: 范围及原版文件
+      description: 说明从哪个原模块迁移，目标模块放在哪里。
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收条件
+      description: 用可操作的检查步骤描述完成标准。
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: 前置任务与公共接口
+      description: 列出依赖任务，以及需要共同确认的接口。
