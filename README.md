@@ -1,19 +1,30 @@
 # Final Project：EasyX → Qt
 
-本项目将 [Final-Project](https://github.com/ningsishuzhuo/Final-Project/tree/94b4ce9b1199c6e64d448755084850acd9769a5a) 中基于 EasyX 的游戏迁移到 Qt。
+将 [Final-Project](https://github.com/ningsishuzhuo/Final-Project/tree/94b4ce9b1199c6e64d448755084850acd9769a5a) 中的 EasyX 游戏迁移到 Qt，保留原有玩法，为后续扩展提供基础。
 
 ## 当前状态
 
-目前已建立 Qt 工程骨架，包含窗口、Logo 显示、输入与计时基础、资源路径管理及原版素材。完整游戏功能尚未迁移。
+工程骨架已接入主分支：窗口、Logo、输入、计时、资源定位和原版 86 个素材已就位。菜单、选角、战斗、GIF、音频播放和结算尚未迁移。当前运行结果是 Logo 窗口。
 
-小组尚未分发任务，具体分工与工作安排待共同商定。
+具体任务和人员分工由小组商定。
 
-## 构建与运行
+## 从这里开始
 
-工程使用 C++17、Qt 6 和 CMake。使用 Qt Creator 打开根目录的 `CMakeLists.txt`，选择匹配的 Qt 套件后构建运行。
+- [构建与运行](docs/BUILDING.md)：安装依赖、打开工程、运行程序。
+- [协作流程](CONTRIBUTING.md)：认领任务、写代码、提交 PR、审核与合并。
+- [骨架与迁移说明](docs/MIGRATION.md)：现有接口和迁移时需要注意的事项。
+- [验收清单](docs/ACCEPTANCE.md)：完成迁移时逐项核对。
 
-详细依赖、命令和运行说明见 [构建与运行文档](docs/BUILDING.md)。
+## 目录
 
-## 资源来源
+| 路径 | 内容 |
+| --- | --- |
+| `src/app/` | Qt 窗口与更新调度 |
+| `src/platform/` | 输入状态与资源路径 |
+| `assets/` | 原版素材 |
+| `tests/` | Qt 平台基础测试 |
+| `tools/verify_assets.py` | 原素材 SHA-256 校验 |
+| `.github/` | 自动构建与 Issue/PR 模板 |
+| `docs/` | 构建、技术说明和验收清单 |
 
-原版素材的来源提交和 SHA-256 清单见 [资源记录](docs/asset-baseline.json)。
+工程入口为 `CMakeLists.txt`。素材来源及哈希见 [资源记录](docs/asset-baseline.json)。

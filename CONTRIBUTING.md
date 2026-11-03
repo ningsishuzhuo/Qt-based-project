@@ -1,18 +1,108 @@
-# 协作约定
+# 协作流程
 
-四人角色、分轮任务和 GitHub 操作步骤见 [TEAM_WORKFLOW.md](docs/TEAM_WORKFLOW.md)。A/B/C/D 是待对应真实账号的角色；成员接受邀请后，在 Issue 中认领模块，开始前确认依赖和验收条件。
+一项任务的流程：**Issue → 功能分支 → 编码与自检 → PR → 一人审核 → 合并 main**。
 
-1. 从最新 `main` 创建功能分支，例如 `feat/qt-renderer`、`feat/menu-audio`、`feat/battle-logic`。
-2. 每个 PR 聚焦一个可验收的小步骤，说明关联 Issue、测试结果和已知差异。
-3. 推送后查看 GitHub Actions 的 Linux、Windows 两项构建结果。失败时读取日志再修复。
-4. 公共接口先在 Issue/PR 中达成一致，再修改调用方。避免多人同时重构全局状态。
-5. 待成员加入后再确定集成人和模块负责人；涉及公共接口的 PR 由相关模块成员共同审阅。
-6. 合并前运行 README 的构建和测试命令；涉及玩法时补充人工回归记录。
+人员和任务由小组商定。本说明不指定个人分工。
 
-第一阶段保持原玩法与数值。新增关卡、角色、技能单独记录到后续阶段，不作为原功能迁移的通过条件。
+首次使用 Git 时，在 Git Bash 中设置提交身份（替换为自己的姓名和 GitHub 提交邮箱）：
 
-建议的边界：`src/platform` 处理平台能力，`src/app` 管窗口和场景，后续 `src/render` 管绘图、`src/ui` 管菜单、`src/game` 管游戏状态与规则。游戏逻辑接收输入快照和时间，不直接读取系统键盘或操作绘图设备。
+```sh
+git config --global user.name "你的姓名"
+git config --global user.email "你的提交邮箱"
+```
 
-当前未设置分支保护或强制审批人数，以免在成员尚未加入时阻塞工作。成员加入后，仓库管理员可在 GitHub Rulesets 中保护 `main`：经 PR 合并、要求构建通过、至少一人审阅，禁止强制推送。
+首次推送按浏览器或 Git Credential Manager 提示登录自己的 GitHub 账号。
 
-请勿提交 Qt Creator 的个人配置、凭据、`build` 目录或原项目的 `.vs` 缓存。资源来源与原始哈希见 `docs/asset-baseline.json`；修改原资源时应在 PR 中解释并同步更新清单。
+## 1. 认领任务
+
+在 Issues 中确认任务范围和前置依赖，指定一名负责人、一名审核人。审核人由队友轮流担任，不设专职审核员。
+
+任务至少写清：做什么、依赖什么、怎样验收。接口尚未确定时，先与受影响成员商量。
+
+## 2. 建分支
+
+先按 [构建说明](docs/BUILDING.md) 下载并运行工程。每项新任务从最新 main 建分支。以下编号和名称是示例，执行时替换：
+
+```sh
+git status
+git switch main
+git pull --ff-only origin main
+git switch -c feat/23-character-flip
+```
+
+切换前先保存现有修改；不要在 main 直接开发。一个小任务使用一个分支，避免多人共用功能分支。
+
+## 3. 编码与自检
+
+- 只修改本任务涉及的内容；公共接口变化先告知使用方。
+- 编译并运行受影响的功能；关键逻辑有对应测试时运行它。
+- 用 `git diff` 查看差异，排除无关文件、个人路径和临时代码。
+- 不提交 build、Qt Creator 的 `.user` 文件或凭据。
+
+构建和测试命令见 [BUILDING.md](docs/BUILDING.md)。文档修改检查内容与链接即可。未执行的检查如实说明。
+
+## 4. 提交并推送
+
+使用 GitHub Desktop 选择文件，或在终端执行；文件路径必须换成实际修改的路径：
+
+```sh
+git add src/render/sprite_renderer.cpp
+git diff --cached
+git commit -m "feat(render): support character horizontal flip"
+git push -u origin feat/23-character-flip
+```
+
+`commit` 保存到本地，`push` 才上传到 GitHub。后续在同一分支更新，提交后执行 `git push` 即可。
+
+## 5. 创建 PR
+
+网页进入 Pull requests → New pull request：base 选 main，compare 选自己的分支。填写：
+
+- 改了什么、关联哪个 Issue。
+- 怎样检查、结果是什么；界面变化附截图。
+- 公共接口变化和已知问题（没有则写无）。
+
+完全完成任务时写 `Closes #实际编号`；部分完成写 `Refs #实际编号`。未完成但需要讨论时可开 Draft PR。
+
+## 6. 审核与修改
+
+一名非作者审核即可。普通改动找了解相关模块的队友，公共接口找使用方。组长的代码同样请队友审核。
+
+审核重点：是否完成任务、职责与接口是否合理、有没有明显错误、检查是否充分。需要时首次检出分支运行（本地已有该分支则直接 `git switch 分支名`）：
+
+```sh
+git fetch origin
+git switch --track origin/feat/23-character-flip
+```
+
+审查人在 Files changed 留意见，完成后选择 Approve 或 Request changes。作者在原分支修改、提交、推送，原 PR 自动更新，不要重开 PR。查看 Checks；失败时读取日志，处理与改动有关的问题。
+
+## 7. 合并与同步
+
+审核通过、相关问题解决后，用 **Squash and merge** 合并。普通改动经审核可由作者合并；影响多个模块的改动由组长协调。合并后删除已完成的远端功能分支。
+
+下一项任务开始前，在现有修改妥善保存后更新 main：
+
+```sh
+git switch main
+git pull --ff-only origin main
+```
+
+正在开发的分支需要同步 main 时：
+
+```sh
+git fetch origin
+git merge origin/main
+```
+
+冲突先与另一位作者确认意图，整理冲突代码后重新构建、提交并推送；不要整文件盲选某一方。不确定时可在冲突提交前用 `git merge --abort` 退出本次合并。不要强推 main。
+
+## 组长与作者共同检查
+
+- 每个 PR 目标清楚；无关格式调整、资源改名和功能修改分开。
+- 输入、时间、资源与游戏状态避免重复维护；绘图不修改战斗规则。
+- 对象由谁创建、谁销毁明确；没有新增跨模块可写全局变量。
+- 新函数沿用所在模块的格式和命名；复杂逻辑不堆在窗口或按钮回调中。
+- 作者能解释改动，审核人能按说明复现；AI 生成代码执行同样要求。
+
+当前私有仓库套餐不支持分支保护，以上合并流程需成员自觉执行。
