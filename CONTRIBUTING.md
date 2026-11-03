@@ -1,6 +1,6 @@
 # 协作约定
 
-成员邀请和个人分工暂缓，所有迁移任务先保持未指派。接受邀请后，在 Issue 中认领模块；开始前确认依赖和验收条件。
+四人角色、分轮任务和 GitHub 操作步骤见 [TEAM_WORKFLOW.md](docs/TEAM_WORKFLOW.md)。A/B/C/D 是待对应真实账号的角色；成员接受邀请后，在 Issue 中认领模块，开始前确认依赖和验收条件。
 
 1. 从最新 `main` 创建功能分支，例如 `feat/qt-renderer`、`feat/menu-audio`、`feat/battle-logic`。
 2. 每个 PR 聚焦一个可验收的小步骤，说明关联 Issue、测试结果和已知差异。
