@@ -10,6 +10,9 @@
 
 ## 从这里开始
 
+- [架构规范](docs/ARCHITECTURE.md)：模块职责、依赖、接口与更新约定。
+- [编码与验收规范](docs/CODING_STANDARD.md)：命名、对象管理、格式与检查要求。
+
 - [任务顺序与 Issue 完成指南](docs/WORKFLOW.md)：先做什么、怎样使用 VS Code、何时关闭 Issue。
 
 - [构建与运行](docs/BUILDING.md)：安装依赖、打开工程、运行程序。
