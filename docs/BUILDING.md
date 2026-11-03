@@ -9,6 +9,8 @@ git clone https://github.com/ningsishuzhuo/Qt-based-project.git
 cd Qt-based-project
 ```
 
+VS Code：安装 C/C++、CMake Tools 扩展，打开整个仓库文件夹，选择与 Qt 套件匹配的编译器。也可直接在已配置 Qt 与编译器环境的集成终端使用下方命令。编辑器扩展不能替代 Qt、CMake 和编译器安装；首次操作步骤见 [任务推进指南](WORKFLOW.md#3-vs-code-可以完成开发)。
+
 Qt Creator：打开根目录 `CMakeLists.txt`，选择匹配编译器的 Qt 6 Kit，构建并运行 `final_project_qt`。
 
 在已激活 Qt 套件的终端中，也可运行：
