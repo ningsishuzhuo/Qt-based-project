@@ -1,5 +1,7 @@
 # 骨架与迁移说明
 
+模块边界见 [架构规范](ARCHITECTURE.md)，代码与检查要求见 [编码规范](CODING_STANDARD.md)。A-01 在本页补充实际公共接口的名称、参数、单位、返回值、所有权、生命周期和调用示例；规划中的接口与已实现能力分别标注。
+
 原版：[Final-Project / 1.0版本](https://github.com/ningsishuzhuo/Final-Project/tree/94b4ce9b1199c6e64d448755084850acd9769a5a)，63 个源文件、36 个头文件、86 个素材。Qt 工程已经搭好基础入口，完整游戏尚未迁移。
 
 ## 已有结构和接口
