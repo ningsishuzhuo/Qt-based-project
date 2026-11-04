@@ -83,7 +83,7 @@ VS Code 可以用于编写、构建、调试和提交本项目。需要另外安
 | CMake + 匹配的 C++ 编译器 | 配置和编译工程 |
 | GitHub Issues、Pull Requests、Actions | 跟踪任务、审核和自动检查 |
 
-本项目推荐 Qt 6.8.3；Windows 推荐 MSVC 2022 64-bit Qt 套件和对应的 C++ 编译器。
+本项目团队开发与 Windows/Linux CI 统一使用 Qt 6.12.0。Windows 使用 MSVC 2022 64-bit Qt 套件和对应的 C++ 编译器。
 Qt 的 MSVC 库不能与 MinGW 编译器混用。完整依赖要求见 [BUILDING.md](BUILDING.md)。
 
 首次使用：
