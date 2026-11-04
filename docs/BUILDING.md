@@ -1,6 +1,16 @@
 # 构建与运行
 
-推荐 Qt 6.8.3、C++17、CMake 3.21+，安装 Widgets、Multimedia 和 Qt Test。工程最低支持 Qt 6.4；Linux 系统 Qt 可用于 CI 验证。Windows 推荐 Qt 6.8.3 的 MSVC 2022 64-bit 套件，安装 Visual Studio 2022 的“使用 C++ 的桌面开发”。
+团队开发与 Windows/Linux CI 统一使用 Qt 6.12.0、C++17、CMake 3.21+，安装 Widgets、Multimedia 和 Qt Test。
+
+| 平台 | Qt 6.12.0 套件与编译器 |
+| --- | --- |
+| Windows x64 | MSVC 2022 64-bit，安装 Visual Studio 2022 的“使用 C++ 的桌面开发” |
+| macOS Apple Silicon | macOS 桌面套件，使用 Apple Clang 和 macOS SDK |
+| Linux x64 | 官方桌面套件 linux_gcc_64，使用匹配的 GCC。CI 为 Ubuntu 24.04 |
+
+Qt 官方安装器中选择自定义安装，勾选 Qt 6.12.0 的桌面套件和 Qt Multimedia。Widgets、Qt Test 随基础套件提供。安装目录由各成员选择，个人绝对路径保存在本机配置中。
+
+CMake 的最低 Qt 版本条件为 6.4。当前团队环境与 CI 的验证目标为 6.12.0，其他版本需另行验证。
 
 首次下载：
 
@@ -23,12 +33,9 @@ ctest --test-dir build -C Debug --output-on-failure
 
 单配置构建的程序一般为 `build/final_project_qt`；MSVC 多配置构建为 `build/Debug/final_project_qt.exe`。若 CMake 找不到 Qt，在 Qt Creator 中选择 Kit，或传入 `-DCMAKE_PREFIX_PATH=<Qt套件安装目录>`。Windows 的 MinGW 与 MSVC 库不能混用。
 
-Ubuntu 24.04 / Debian 13 可安装系统开发包：
+Linux 先安装 CMake、Ninja、C++ 编译器，以及 Qt 官方套件需要的系统依赖，再安装 Qt 6.12.0。系统依赖按 [Qt for Linux Requirements](https://doc.qt.io/qt-6.12/linux-requirements.html) 配置。Ubuntu 系统包提供的 Qt 版本与团队固定版本可能不同，配置前用 `qmake -query QT_VERSION` 核对当前套件。
 
-```sh
-sudo apt-get update
-sudo apt-get install -y cmake ninja-build qt6-base-dev qt6-multimedia-dev
-```
+Windows/Linux CI 的版本统一设置在 `.github/workflows/build.yml` 的 `env.QT_VERSION`。两个平台均通过 `install-qt-action` 安装该版本和 `qtmultimedia`。Windows 使用 `win64_msvc2022_64`，Linux 使用 `linux_gcc_64`。调整版本后，在 PR 中确认两平台的素材校验、构建和测试结果。
 
 构建时自动把 `assets` 复制到程序旁边。程序从自身目录读取资源，不依赖启动终端的工作目录。当前窗口显示原版 Logo，可用 Esc/F4 退出。
 
