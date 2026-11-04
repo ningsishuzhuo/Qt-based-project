@@ -20,6 +20,14 @@
 
 下文签名均属于计划接口，头文件按对应任务创建。代码块只列公开声明，类定义、include 和 QObject 宏在实现任务中补全。接口审核由 sofer-ui 负责，并收集 B/C 的接入需求。当前公共接口审核待执行。
 
+### 分阶段交付边界
+
+D-01 在 A-01 后先提供 game_types.h、game_state.h、game_session.h 和 game/level/level_definition.h 的共用类型，以及真实的初始化、只读查询、结束和数据校验能力。输入更新入口先声明，待 A-02 类型就绪后由 D-02 实现并接入，不调用尚无实现的函数，不用返回成功的空更新替代行为。
+
+A-02 的合并前置增加 D-01 的共用类型。A-02 提供 InputFrame、ViewportTransform、scene_types.h、audio_types.h 与 SceneController 的场景状态、请求校验、快捷键和输入消费能力，沿用现有窗口和调度。A-02 的生产目标仅链接已实现模块。StartGame/Restart 在游戏组装就绪前返回 false 和明确的“游戏依赖尚未就绪”错误，保持当前场景。页面资源与音频播放在相应模块就绪后接入。
+
+A-02 通过直接调用请求接口及现有窗口输入检查场景基础规则，完整选角和战斗流程交 A-04。A-04 在同一个 SceneController 中接入 C-01、B-02、A-03、D-02，完成最小配置的真实启动、更新、绘制与返回。A-05 在该入口接入 C-02/C-03、完整绘图和完整战斗。第 7、10 节展示组装完成后的契约，各 PR 明确已支持的请求与未接入路径。C-01 可用已实现的音频值类型构建 UiContext，AudioService 的借用与调用在 C-03/A-05 接入。
+
 ## 2. 所有权、访问与生命周期
 
 公共类型使用 `QtPort` 命名空间。窗口事件、逻辑更新、场景请求、绘图均在主线程同步调用。GameWindow 持有 SceneController，SceneController 组装各模块。普通对象采用值类型或 unique_ptr，QObject 子对象由父对象管理。
@@ -111,6 +119,19 @@ QPointF logicalToWorld(QPointF logicalPosition, const CameraState& camera);
 
 resize 计算等比缩放和居中留白。绘制应用 logicalToWindow，鼠标使用同一变换的逆矩阵。零尺寸时 insideViewport=false，跳过绘制和鼠标命中。两个世界坐标函数返回位置值，分别减去或加上 worldTopLeft。
 
+公共世界坐标统一采用下表锚点。D 在导入原版状态时转换到该约定，转换保持原版显示位置与碰撞形状。B 仅对公开锚点做镜头变换，再按原版素材偏移计算绘图矩形。
+
+| 字段 | 锚点与尺寸关系 |
+| --- | --- |
+| ActorPose.worldPosition、playerSpawn、EnemySpawn.worldPosition | 玩家/敌人逻辑身体的中心，碰撞与移动使用该中心，素材的透明留白和脚底偏移由 B 按原版计算 |
+| AttackView.worldPosition、DropState.worldPosition | 攻击/掉落物中心，碰撞半径由 D 按种类保存 |
+| ObstacleDefinition.worldPosition、size | 显示矩形中心与未旋转的宽高，左上角为 position-size/2；实体碰撞范围由 D 沿用原版按种类缩放和偏移 |
+| EffectView.worldPosition、worldSize | 效果中心与未旋转宽高；线形/行列效果以覆盖范围中心定位，方向沿 direction 延伸 |
+| EffectView.targetWorldPosition、direction、radius | 目标中心、单位方向向量和半径；无方向的效果 direction=(0,0)，radius 以逻辑像素计 |
+| CameraState.worldTopLeft、worldBounds、playableBounds | 摄像机左上角，地图和可玩区域使用 QRectF 左上角与宽高 |
+
+角色残影使用生成时 ActorPose 的同一中心。效果贴图偏移由 B 按种类映射，D 为对应真实命中区域保留原版数据。B-02/D-02 以同一中心绘制和检查角色、敌人、攻击及障碍边界，后续技能在 B-04/D-04 对照原版校准。
+
 D 在 updateActors 期间使用上一完整步摄像机处理瞄准和敌人视野。updateCombat 在玩家/敌人位置碰撞后、投射物更新前跟随玩家并钳制边界。A 的 Boss 出生、D 的视野规则和 B 的显示均读取同一个 CameraState。
 
 ## 5. 游戏接口与只读状态
@@ -121,7 +142,7 @@ D-01 在 `src/game/game_types.h`、`game_state.h`、`game_session.h` 定义本�
 enum class CharacterId { Moon = 0, Sun = 1, Love = 2 };
 enum class EnemyKind { Miner = 0, SnowApe = 1, SnowApeKing = 2 };
 enum class EnemyTier { Boss = 0, Elite = 1, Normal = 2 };
-enum class LevelId { Icefield };
+enum class LevelId { Icefield, IcefieldMinimal };
 enum class BattlePhase { Ready, NormalFight, BossFight };
 enum class GameOutcome { None, Defeat, Victory };
 using EntityId = quint64;
@@ -203,6 +224,7 @@ struct ObstacleDefinition {
     int initialHp;
 };
 struct WaveDefinition {
+    bool bossEnabled;
     int normalEnemyCount, eliteEnemyCount;
     int spawnGridRows, spawnGridColumns;
     int bossSwitchAliveThreshold;
@@ -230,19 +252,35 @@ bool LevelController::advance(GameSession& game, qint64 nowMs, QString* error);
 
 定义指针由 A 持有，有效至控制器析构，未知 LevelId 返回 nullptr。reset 重置本局出生随机序列。D 初始化时复制初始定义并持有本局运行障碍，之后 A/B 使用 D 提供的运行状态。
 
-applyStage 先校验整批种类、层级、出生点与阶段。InitialNormal 仅允许 Ready 且 boss 为空，EnterBoss 仅允许 NormalFight 且 boss 为 SnowApeKing/Boss。失败保持实体、阶段与随机序列不变。
+applyStage 先校验整批种类、层级、出生点与阶段，以及命令是否符合 initialize 保存的 LevelDefinition。bossEnabled=false 时拒绝 EnterBoss。InitialNormal 仅允许 Ready 且 boss 为空，EnterBoss 仅允许 NormalFight 且 boss 为 SnowApeKing/Boss。失败保持实体、阶段与随机序列不变。
 
 start 只在 Ready 阶段调用，构造 InitialNormal 并通过 applyStage 生成敌人。advance 每步在 updateActors 后调用一次，读取 D 的 phase、存活敌人和结果。无需切换或本局已结束时返回 true。失败返回 false 并填写 error。生成命令应用失败时，A 的出生随机序列恢复到该调用前。
 
-InitialNormal 在 5×10 网格生成 40 个普通矿工和 10 个精英大雪猿。A 给出按原版分布采样的世界出生点，D 按实体半径修正障碍碰撞后，依 startNormalBattleWithSixEnemies 保留距离玩家最近的最多 6 个存活敌人。其他对象按原版标记死亡。成功后 phase=NormalFight。
+InitialNormal 按 LevelDefinition.wave 的数量与网格参数生成。正式 Icefield 配置为 5×10 网格、40 个普通矿工和 10 个精英大雪猿。A 给出按原版分布采样的世界出生点，D 按实体半径修正障碍碰撞后，依 startNormalBattleWithSixEnemies 保留距离玩家最近的最多 6 个存活敌人。其他对象按原版标记死亡。成功后 phase=NormalFight。
 
-NormalFight 中，advance 在非 Boss 存活数严格小于 5 时发出 EnterBoss。该命令原子替换非 Boss 敌人组为完整 40+10，并生成一个雪山大猿王，phase=BossFight。第二次普通敌人生成使用完整组合。玩家、障碍、既有投射物保持该时刻状态。阶段变化使后续 advance 保持 BossFight，避免重复生成。
+NormalFight 中，advance 在 bossEnabled=true 且非 Boss 存活数严格小于 bossSwitchAliveThreshold 时发出 EnterBoss。正式 Icefield 的阈值为 5。该命令原子替换非 Boss 敌人组为配置中的普通/精英组合，正式配置为 40+10，并生成一个雪山大猿王，phase=BossFight。第二次普通敌人生成使用完整组合。玩家、障碍、既有投射物保持该时刻状态。阶段变化使后续 advance 保持 BossFight，避免重复生成。
 
 EnterBoss 的出生区域取当前摄像机视野与地图可玩区域的交集，计入原版 Boss 体积与边距。命令校验失败保持未应用状态，成功应用后由 D 负责敌人行为。A 通过 applyStage 操作，容器由 D 维护。
 
 正式地图为 3200×2400，可玩区域相对四周内缩 84，玩家出生点 (1600, 1200)。普通/精英可见上限为 5/2，Boss 可见时为 4/1。A 保留原版固定种子障碍布局、网格对齐、通道与中心留空规则。ObstacleDefinition 的位置和 size 用于显示定义，D 依据原版缩放得到碰撞范围并修改 hp/destroyed。
 
-D 在 updateCombat 伤害处理后查询胜利，条件为 BossFight、Boss 已死亡、普通/精英存活数为 0。死亡与胜利同一步成立时采用 Defeat，与原版显示和返回查询的死亡优先级对齐。结果写入一次，finishedAtMs 为当前时间，returnAllowedAtMs=finishedAtMs+3000。
+D 在 updateCombat 伤害处理后查询正式关卡胜利，条件为 BossFight、Boss 已死亡、普通/精英存活数为 0。死亡与胜利同一步成立时采用 Defeat，与原版显示和返回查询的死亡优先级对齐。结果写入一次，finishedAtMs 为当前时间，returnAllowedAtMs=finishedAtMs+3000。
+
+### 最小联调配置
+
+A-03 提供 LevelId::IcefieldMinimal，与正式 Icefield 分别存储。A-04 在启动入口解析显式参数 --minimal，将选中的 LevelId 保存到 SceneController 的启动配置中，贯穿 definition、initialize、prepare 和重开。无参数时选择 Icefield。A-04 阶段尚未支持正式关卡时，开始请求报告能力未就绪，要求显式选择联调入口。
+
+| 配置项 | Icefield | IcefieldMinimal |
+| --- | --- | --- |
+| 地图与边界 | 第 6 节正式地图 | 沿用正式地图、玩家出生点和障碍定义 |
+| 初始普通/精英数量 | 40 / 10 | 1 / 0 |
+| 出生网格 | 5×10 | 1×1，使用出生点右侧 200 逻辑像素的格心，按原版碰撞规则修正 |
+| bossEnabled、切换阈值 | true、5 | false、0，advance 保持普通阶段 |
+| 角色能力 | 三角色，随 D-04 就绪 | D-02 首先实现 Moon，其他角色请求明确报错 |
+| 击败敌人后的处理 | 继续正式阶段与胜负判定 | 存活数为 0 时不触发胜利，未死亡玩家的 GameResult 保持 None，按 Esc 返回菜单 |
+| 资源准备 | 随 A-05 接入完整必需素材 | B-02 准备地图、Moon、矿工、基础攻击和血量素材 |
+
+--minimal 只选择联调关卡，伤害、生命、冷却和碰撞沿用正式角色与敌人定义。RuntimeFlags 的正式默认值保持第 5 节约定，六敌人筛选对单敌人配置仍只保留该敌人。D 校验不支持的角色、敌人和配置时返回具体错误。最小流程的击败与返回以敌人存活状态、Esc 和再次开始验证，正式结果页及胜利延时交 D-04/C-03/A-05 验证。
 
 ## 7. 场景与页面请求
 
@@ -261,6 +299,7 @@ struct UiContext {
     GameResult result;
     VolumeSettings volumes;
 };
+explicit SceneController(LevelId launchLevelId = LevelId::Icefield);
 SceneId SceneController::scene() const;
 bool SceneController::request(const SceneRequest& request, qint64 nowMs, QString* error);
 void SceneController::step(InputFrame input, qint64 nowMs);
@@ -270,6 +309,8 @@ std::vector<SceneRequest> UiController::update(const UiContext& context);
 std::vector<SceneRequest> UiController::handleInput(const InputFrame& input, const UiContext& context);
 void UiController::draw(QPainter& painter, const UiContext& context) const;
 ```
+
+launchLevelId 在构造时按值保存，限定为本节两种关卡，同一控制器内跨局保持。非法枚举值在开始请求时返回参数错误。
 
 request 成功 true，非法状态/参数 false 并填写 error，保留原场景和原局。StartGame 必须携带有效角色，仅在 CharacterSelect 接受。Restart 仅在 Result 且延时满足时接受，采用最近一次成功启动的角色、关卡、seed 与 flags。其他请求 character 为空。
 
@@ -289,7 +330,7 @@ step 是一个逻辑步的唯一组装入口，输入按值接收。先处理结
 
 延时未到的 Result Esc 由 A 的内部切换路径处理，普通页面请求仍受延时约束。Logo 的 Esc 转为 SceneController 持有的延后退出意图，在 Logo 到时后执行，释放原输入事件。Logo 中 F4 可立即退出，以支持非阻塞窗口响应。该非阻塞处理的 F4 时机作为设计选择，在 C-03 与原版实测对照。
 
-A 在临时 GameSession/LevelController 中准备新局，依次执行必需资源 prepare、initialize、reset/start，全部成功后替换当前对象并提交 Playing。失败时清理候选对象，保留旧局和页面并显示原因。提交时清理输入与本局显示缓存。重开复用同一过程，角色更换传入新的 CharacterId。
+A 在临时 GameSession、LevelController、GameRenderer 中准备新局。候选绘图器借用同一个 AssetStore，依次执行必需资源 prepare、initialize、reset/start。准备期间旧游戏、旧绘图器与当前页面保持有效，paintEvent 继续读取旧完整状态。全部成功后在主线程无事件处理的提交段中一起替换三个对象，清理输入、提交 Playing 并销毁旧对象。失败时销毁所有候选对象，保留旧局、旧画面和页面并显示原因。共享缓存中成功加载的新资源可保留。候选绘图器初始无临时显示状态，提交后直接使用已准备的资源。重开复用同一过程，角色更换传入新的 CharacterId。
 
 返回菜单执行 game.end、输入 releaseAll、renderer.reset、页面 leave/enter 和切歌。Quit 还停止更新调度、停止音频、销毁资源借用方、释放 AssetStore，最后销毁窗口。音量与共享资源跨局保留。
 
@@ -327,7 +368,7 @@ frameAt 以 max(0, nowMs-startedAtMs) 对总帧时长取模，按累计延时返
 
 SpriteDraw 的空 sourcePixels 表示整图，destinationLogical 为逻辑画面矩形，rotationDegrees 绕其中心顺时针旋转，mirrorX 水平翻转，opacity 范围 0～1。drawSprite 保存并恢复 painter 状态，绘制期间只使用准备好的资源。
 
-AssetStore::clear 释放缓存并注销其注册的字体，重复调用安全。GameRenderer 构造时借用 AssetStore。prepare 加载所选角色、关卡敌人/Boss、攻击、HUD 与结果画面的必需资源，成功 true，失败 false 并给出路径。draw 读取 const GameState，使用 camera、D 给出的 visible 和动作/效果状态。reset 清理本局显示缓存。
+AssetStore::clear 释放缓存并注销其注册的字体，重复调用安全。GameRenderer 构造时借用 AssetStore。prepare 根据角色与 LevelDefinition.id 准备该配置必需资源，完整关卡资源随 B-03/B-04 提供，最小清单见第 6 节。未支持的配置或缺失资源返回 false 并给出原因及路径。prepare 使用临时资源引用集合，成功后一次提交，失败保留该绘图器此前的准备状态。draw 读取 const GameState，使用 camera、D 给出的 visible 和动作/效果状态。reset 仅清理实体 ID 对应的动画进度、残影与本局临时图层，保留 prepare 得到的资源引用和准备配置，也不调用 AssetStore::clear。析构释放资源借用。
 
 GameWindow 先应用 logicalToWindow，B 再将世界坐标转换为逻辑画面。地面、技能底层、人物/障碍/掉落排序、投射物与特效、HUD、小地图和结果覆盖层按原版对应路径绘制。Result 画面由 B 绘制，交互由 C 提供。重复 paintEvent 保持战斗状态与结果一致。
 
@@ -365,27 +406,29 @@ if (!sceneController.request(start, nowMs, &error)) {
     return;
 }
 
-// request 内部的新局准备顺序，以下对象为候选实例。
-const LevelDefinition* level = levelController.definition(LevelId::Icefield);
+// request 内部的新局准备顺序，以下三个对象均为新建的候选实例。
+// launchLevelId 来自启动配置，默认 Icefield，--minimal 选择 IcefieldMinimal。
+const LevelDefinition* level = candidateLevelController.definition(launchLevelId);
 if (!level) {
     showError(QStringLiteral("Unknown level"));
     return;
 }
-if (!gameRenderer.prepare(options.character, *level, &error)) {
+if (!candidateRenderer.prepare(options.character, *level, &error)) {
     showError(error);
     return;
 }
-if (!game.initialize(options, *level, nowMs, &error)) {
+if (!candidateGame.initialize(options, *level, nowMs, &error)) {
     showError(error);
     return;
 }
-levelController.reset(options.randomSeed);
-if (!levelController.start(game, nowMs, &error)) {
-    game.end();
+candidateLevelController.reset(options.randomSeed);
+if (!candidateLevelController.start(candidateGame, nowMs, &error)) {
+    candidateGame.end();
     showError(error);
     return;
 }
-// A 提交候选游戏/关卡对象，清理输入和显示缓存，进入 Playing。
+// A 一起提交候选游戏、关卡和绘图器，清理输入，进入 Playing。
+// 任一步失败均销毁候选对象，旧对象保持有效。
 
 // 现有 simulationStep 每步调用一次，完整输入帧移交给 A。
 sceneController.step(inputState.takeFrame(), nowMs);
@@ -437,7 +480,7 @@ A-01 按类型、参数、单位、返回值、所有权、有效期和调用顺
 
 ## 12. A-01 下游契约核验记录
 
-本轮完成任务文档静态核对与边界推演。修订了 D-01/A-03 的类型提供顺序、C-01/C-02 的音频值类型依赖、选角状态保留、页面更新次数、场景转换后的输入消费及 GIF 调用前提。以下为文档推演结果，运行检查随下游实现执行。
+本轮完成任务文档静态核对与边界推演，复核修订明确了 D-01 → A-02 的类型依赖、分阶段组装、IcefieldMinimal、候选绘图器事务和世界坐标锚点。修订了 D-01/A-03 的类型提供顺序、C-01/C-02 的音频值类型依赖、选角状态保留、页面更新次数、场景转换后的输入消费及 GIF 调用前提。以下为文档推演结果，运行检查随下游实现执行。
 
 | 边界 | 契约推演结果 |
 | --- | --- |
@@ -449,8 +492,12 @@ A-01 按类型、参数、单位、返回值、所有权、有效期和调用顺
 | 确认选角并开始 | 转换后丢弃原输入，新局首步空输入 |
 | 结果时间为 0 | 返回时间为 3000，2999 时普通返回拒绝，3000 时允许 |
 | 结果页 Esc/F4 | 延时前 Esc 特殊返回、F4 退出；到时任一真实键盘按下返回菜单 |
-| 普通阶段存活 5 / 4 个 | 5 时保持，4 时一次 EnterBoss，生成完整 40+10 与 Boss |
+| 正式普通阶段存活 5 / 4 个 | 5 时保持，4 时一次 EnterBoss，生成完整 40+10 与 Boss |
 | Boss 死亡且非 Boss 存活 1 / 0 个 | 前者继续，后者胜利；同一步玩家死亡采用 Defeat |
+| 最小配置存活 1 / 0 个 | 两者均不进入 Boss，玩家存活且击败敌人后结果保持 None，Esc 返回并可重新开始 |
+| 新角色资源准备成功、候选游戏初始化失败 | 销毁候选绘图器，旧绘图器与旧结果画面仍有效，共享缓存允许保留新增素材 |
+| 绘图器 prepare 后 reset | 本局临时状态清空，已准备资源和配置仍有效 |
+| ActorPose 中心 (1600,1200)，相机左上角 (1200,900) | 逻辑中心 (400,300)，绘图按素材偏移定位，D 碰撞保持世界中心 |
 | 重开或换角色 | 重建实体、计时和随机序列，清理输入及显示缓存，音量与共享资源保留 |
 | 新局资源失败或非法命令 | 返回具体错误，候选局清理，旧局和页面保留；当前局更新失败按第 10 节结束并返回可操作页面 |
 
