@@ -40,12 +40,14 @@ A-02 通过直接调用请求接口及现有窗口输入检查场景基础规则
 | LevelDefinition、关卡出生随机序列 | LevelController（A） | definition()、start/advance | 定义跨局，随机序列每局重置 |
 | 玩家、敌人、攻击、技能、掉落、运行障碍、摄像机、阶段和结果 | GameSession（D） | const GameState 指针、结果值、applyStage | 每局初始化，结束或重开清理 |
 | AI 随机序列 | GameSession（D） | 内部使用 | 按本局 seed 初始化，与出生随机序列分别持有 |
-| 图片、GIF 解码帧、字体注册 | AssetStore（B） | 借用常量指针或字体 ID | 跨局缓存，退出释放 |
+| 图片、GIF 解码帧、字体注册 | SceneController 独占持有的 AssetStore（B 实现） | 借用常量指针或字体 ID | 跨局缓存，退出释放 |
 | 临时显示缓存 | GameRenderer（B） | prepare/draw/reset | 每局重置 |
 | 选中角色、悬停、翻页与临时资源 | UiController（C） | enter/leave/update/handleInput/draw | 角色初始 Moon，跨页面保留；悬停、翻页和临时资源按页面清理 |
 | 曲目、音量、播放器与输出设备 | AudioService（C） | play/volumes/adjustVolume/stop | 音量跨局保留，退出释放 |
 
 GameState 指针、其成员引用与容器迭代器有效至 GameSession 下一次可写调用，包括 initialize、updateActors、applyStage、updateCombat、end。A/B/C 在当前同步调用内读取，下一步重新查询。绘图发生在完整逻辑步结束后。
+
+SceneController 独占持有一个跨局 AssetStore，当前及候选 GameRenderer、UiController 均借用该实例。退出时停止调度及音频，销毁 UI、当前与候选绘图器，结束并销毁游戏及关卡对象，再执行 AssetStore::clear 并销毁 AssetStore，最后销毁窗口。UiController 在 AudioService 销毁前释放。
 
 QPainter 为 paintEvent 期间借用。AssetStore 返回的资源指针有效至 clear 或析构，clear 前先销毁借用方。资源缓存使用稳定存储，增加其他资源不使已返回指针失效。error 参数统一为调用期间借用的可空 QString 指针，成功清空，失败填写具体原因。
 
@@ -206,6 +208,8 @@ GameState 最低公开字段如下。D 在内部持有可写实例，A/B/C 从 c
 | DropState | EntityId id，DropKind kind，QPointF worldPosition，bool active。DropKind 为 Energy、RecoverPotion、EnergyPotion、LifePotion |
 | ObstacleState | EntityId id，ObstacleDefinition definition，int hp，bool destroyed，供碰撞和绘图共用 |
 
+energy 的单位为能量点，与 maxEnergy 同尺度。maxEnergy 为角色定义中的正整数，energy 为有限 float，范围为 [0, maxEnergy]，初始化为 float(maxEnergy)。D 保留单精度小数参与耗能和恢复，每次修改后钳制范围，不逐步取整。B 的 HUD 比例使用 energy/maxEnergy，显示取整不回写逻辑。数值文字的原版取整方式待 B 核对确认。
+
 技能真实伤害和冷却由 D 内部计算，B 按公开状态显示。角度使用度，正方向为逻辑画面中的顺时针，opacity 范围为 0～1。B 按种类查找缓存素材与绘图大小，D 保留原版碰撞半径及攻击规则。
 
 ## 6. 关卡与敌人生成
@@ -302,7 +306,7 @@ struct UiContext {
 explicit SceneController(LevelId launchLevelId = LevelId::Icefield);
 SceneId SceneController::scene() const;
 bool SceneController::request(const SceneRequest& request, qint64 nowMs, QString* error);
-void SceneController::step(InputFrame input, qint64 nowMs);
+bool SceneController::step(InputFrame input, qint64 nowMs, QString* error);
 void UiController::enter(SceneId scene, qint64 nowMs);
 void UiController::leave(SceneId scene);
 std::vector<SceneRequest> UiController::update(const UiContext& context);
@@ -315,6 +319,8 @@ launchLevelId 在构造时按值保存，限定为本节两种关卡，同一控
 request 成功 true，非法状态/参数 false 并填写 error，保留原场景和原局。StartGame 必须携带有效角色，仅在 CharacterSelect 接受。Restart 仅在 Result 且延时满足时接受，采用最近一次成功启动的角色、关卡、seed 与 flags。其他请求 character 为空。
 
 MainMenu 可打开选角或设置，CharacterSelect/Settings/Playing 可返回 MainMenu。Logo 达到 1800ms 后接受 BackToMenu，Result 的普通 BackToMenu 请求需达到 returnAllowedAtMs。Quit 结束应用。窗口关闭事件直接进入 A 的退出清理。
+
+step 成功返回 true 并清空 error。请求失败时销毁候选对象、保留旧局和场景，返回 false 并填写具体原因。当前游戏更新或关卡推进失败时立即停止后续阶段，执行 game.end、renderer.reset、输入 releaseAll 和页面切回 MainMenu，刷新上下文后返回 false。窗口接收错误，在清理完成后展示一次非阻塞错误消息。同一步只报告首个错误。
 
 step 是一个逻辑步的唯一组装入口，输入按值接收。先处理结果返回与快捷键，在场景未变时调用 C 的 handleInput/update 各最多一次并按返回顺序处理请求，随后完成本局逻辑、结果提交、绘图上下文刷新与音乐通知。每步最多接受一次请求或快捷键引起的场景转换，转换后丢弃该帧剩余事件及持续快照。进入 Playing 的首步使用空 InputFrame，避免选角点击触发普攻。战斗产生结果时立即提交 Result 并执行 leave/enter，刷新上下文。重复开始请求在场景转换后拒绝。
 
@@ -406,43 +412,10 @@ if (!sceneController.request(start, nowMs, &error)) {
     return;
 }
 
-// request 内部的新局准备顺序，以下三个对象均为新建的候选实例。
-// launchLevelId 来自启动配置，默认 Icefield，--minimal 选择 IcefieldMinimal。
-const LevelDefinition* level = candidateLevelController.definition(launchLevelId);
-if (!level) {
-    showError(QStringLiteral("Unknown level"));
-    return;
+// simulationStep 外部调度路径，每步仅调用一次。
+if (!sceneController.step(inputState.takeFrame(), nowMs, &error)) {
+    showError(error); // 窗口在控制器完成状态处理后展示一次非阻塞错误
 }
-if (!candidateRenderer.prepare(options.character, *level, &error)) {
-    showError(error);
-    return;
-}
-if (!candidateGame.initialize(options, *level, nowMs, &error)) {
-    showError(error);
-    return;
-}
-candidateLevelController.reset(options.randomSeed);
-if (!candidateLevelController.start(candidateGame, nowMs, &error)) {
-    candidateGame.end();
-    showError(error);
-    return;
-}
-// A 一起提交候选游戏、关卡和绘图器，清理输入，进入 Playing。
-// 任一步失败均销毁候选对象，旧对象保持有效。
-
-// 现有 simulationStep 每步调用一次，完整输入帧移交给 A。
-sceneController.step(inputState.takeFrame(), nowMs);
-
-// step 内部在处理场景请求后，以同一个时间完成本局更新。
-if (!game.updateActors(gameInput, nowMs, &error)
-    || !levelController.advance(game, nowMs, &error)
-    || !game.updateCombat(nowMs, &error)) {
-    game.end();
-    showError(error);
-    return; // A 清理并切回可操作页面
-}
-GameResult result = game.result();
-// A 在完整步之后查询结果，切换 Result，并更新页面上下文。
 
 // paintEvent 只读取完整状态。
 painter.setTransform(viewport.logicalToWindow());
@@ -458,7 +431,7 @@ if (!sceneController.request(back, nowMs, &error)) {
 }
 ```
 
-示例展开了 request 和 step 的内部调用，外部调用方使用 request/step。showError 表示 A/C 的错误展示位置。普通结果返回请求受 3000ms 约束，Result 的 Esc 特殊路径由 A 的 step 内部直接处理。重开采用相同的新局准备流程，退出执行第 7 节的释放顺序。
+上述代码仅展示外部调用。request 内部依第 7 节准备并提交候选对象。step 内部在 Playing/Result 的有效会话上依次调用 updateActors → advance → updateCombat，同一步使用同一 nowMs，任一步失败立即停止并执行本节错误处理。窗口仅调用 step，内部三个入口由 SceneController 调用。showError 表示 A/C 的错误展示位置。普通结果返回请求受 3000ms 约束，Result 的 Esc 特殊路径由 A 的 step 内部直接处理。重开采用相同的新局准备流程，退出执行第 7 节的释放顺序。
 
 ## 11. 原版依据与后续验证
 
@@ -502,3 +475,7 @@ A-01 按类型、参数、单位、返回值、所有权、有效期和调用顺
 | 新局资源失败或非法命令 | 返回具体错误，候选局清理，旧局和页面保留；当前局更新失败按第 10 节结束并返回可操作页面 |
 
 sofer-ui 审核与 B/C 使用方反馈、Windows 原版实测、接口编译接入和运行检查仍待执行。Logo F4 响应时机与 GIF 长卡顿表现采用第 7、8 节记录的设计选择，交 C-03/B-05 对照验证。
+
+### 复审反馈记录
+
+sofer-ui 的 Request changes 已按错误出口、重开语义、D-01 清单、资源所有权和能量语义修订。B（xxxzjsj）对状态、坐标、资源和 HUD 的意见待收集，C（Something710）对页面上下文、错误展示和音频的意见待收集。实际反馈需记录所核对提交、评论链接、问题和处理结论后提交 sofer-ui 复审。

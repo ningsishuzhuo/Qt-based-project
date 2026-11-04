@@ -24,16 +24,17 @@ level_map_lifecycle.cpp、玩家、技能、战斗、敌人 AI、Boss、
 审核人：xxxzjsj（B）
 审核依据：B-02 直接使用只读游戏状态，需核对位置、动作、生命、攻击和结果数据及访问方式。
 
-前置：A-01。优先完成，A/B/C 都依赖数据定义。提供 game_types.h、game_state.h 和 game/level/level_definition.h 后供 A-02/A-03 接入。输入类型通过前置声明使用，实际输入更新行为在 A-02 后由 D-02 接入；未实现入口明确列出，生产路径不调用未定义入口。
+前置：A-01。优先完成，A/B/C 都依赖数据定义。提供 game_types.h、game_state.h、game_session.h 和 game/level/level_definition.h 后供 A-02/A-03 接入。输入类型通过前置声明使用，实际输入更新行为在 A-02 后由 D-02 接入；未实现入口明确列出，生产路径不调用未定义入口。
 
 操作：
 1. 盘点玩家、敌人、子弹、技能、掉落和结果状态。
 2. 集中到有明确所有者的游戏对象。
 3. 定义共用角色/敌人 ID、属性和行为关联。
-4. 提供初始化、更新、生成敌人、结果查询、重置与结束入口。
-5. 从原版 LevelMap::Draw 中拆出逻辑更新。
-6. 移除 EasyX/Win32 类型、系统键盘读取和绘图调用。
-7. 给 B 提供只读视图或 const 访问器。
+4. 实现 characterDefinition、enemyDefinition、GameSession::initialize、applyStage、state、result、end。阶段应用包括完整参数校验、实体状态创建和原子阶段提交，使用固定关卡与命令可独立调用。
+5. updateActors/updateCombat 先声明，其实际输入与战斗行为随 D-02 及后续任务接入。重开采用候选会话创建、初始化、失败回滚、成功提交和旧会话销毁流程，重置能力由此生命周期提供。end 幂等，initialize 失败保留调用前状态。
+6. 从原版 LevelMap::Draw 中拆出逻辑更新。
+7. 移除 EasyX/Win32 类型、系统键盘读取和绘图调用。
+8. 给 B 提供只读视图或 const 访问器。
 
 只读状态至少包括：
 - 坐标、朝向、动作。
