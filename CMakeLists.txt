@@ -8,6 +8,17 @@ set(CMAKE_AUTOMOC ON)
 
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Multimedia)
 
+add_library(qt_port_game STATIC
+    src/game/game_session.cpp
+    src/game/game_session.h
+    src/game/game_state.h
+    src/game/game_types.cpp
+    src/game/game_types.h
+    src/game/level/level_definition.h
+)
+target_include_directories(qt_port_game PUBLIC src)
+target_link_libraries(qt_port_game PUBLIC Qt6::Core)
+
 add_library(qt_port_core STATIC
     src/app/game_window.cpp
     src/app/game_window.h
@@ -16,14 +27,16 @@ add_library(qt_port_core STATIC
     src/platform/resource_paths.h
 )
 target_include_directories(qt_port_core PUBLIC src)
-target_link_libraries(qt_port_core PUBLIC Qt6::Widgets)
+target_link_libraries(qt_port_core PUBLIC Qt6::Widgets qt_port_game)
 
 add_executable(final_project_qt src/main.cpp)
 target_link_libraries(final_project_qt PRIVATE qt_port_core Qt6::Multimedia)
 
 if(MSVC)
+    target_compile_options(qt_port_game PUBLIC /utf-8 /W4)
     target_compile_options(qt_port_core PUBLIC /utf-8 /W4)
 else()
+    target_compile_options(qt_port_game PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(qt_port_core PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
@@ -42,10 +55,19 @@ if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     add_executable(qt_port_tests tests/tst_platform.cpp)
     target_link_libraries(qt_port_tests PRIVATE qt_port_core Qt6::Test)
+    # Keep this target's post-build asset copy separate from the app's copy when both build in parallel.
+    set_target_properties(qt_port_tests PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/platform_tests"
+    )
     deploy_assets(qt_port_tests)
     add_test(NAME qt_port_platform COMMAND qt_port_tests)
     set_tests_properties(qt_port_platform PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         TIMEOUT 30
     )
+
+    add_executable(qt_port_game_tests tests/tst_game_session.cpp)
+    target_link_libraries(qt_port_game_tests PRIVATE qt_port_game Qt6::Test)
+    add_test(NAME qt_port_game_session COMMAND qt_port_game_tests)
+    set_tests_properties(qt_port_game_session PROPERTIES TIMEOUT 30)
 endif()
