@@ -21,9 +21,13 @@ class GameSession final {
     // Builds and validates a replacement session before commit; failure preserves the current session.
     bool initialize(const SessionOptions &options, const LevelDefinition &level, qint64 nowMs, QString *error);
 
-    // Declarations only until D-02 implements actor and combat updates; callers must not use them yet.
+    // D-02 implements actor updates; do not call until that implementation is available.
     bool updateActors(const InputFrame &input, qint64 nowMs, QString *error);
+
+    // D-01 implementation: validates and atomically applies a stage command.
     bool applyStage(const StageCommand &command, qint64 nowMs, QString *error);
+
+    // D-02 and subsequent tasks implement combat updates.
     bool updateCombat(qint64 nowMs, QString *error);
 
     // The pointer is borrowed and remains valid only until the next writable call on this session.
