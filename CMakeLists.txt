@@ -25,6 +25,11 @@ add_library(qt_port_core STATIC
     src/platform/input_state.h
     src/platform/resource_paths.cpp
     src/platform/resource_paths.h
+
+    src/render/asset_store.cpp
+    src/render/asset_store.h
+    src/render/sprite_draw.cpp
+    src/render/sprite_draw.h
 )
 target_include_directories(qt_port_core PUBLIC src)
 target_link_libraries(qt_port_core PUBLIC Qt6::Widgets qt_port_game)
