@@ -27,9 +27,16 @@ target_link_libraries(qt_port_game PUBLIC Qt6::Core)
 add_library(qt_port_core STATIC
     src/app/game_window.cpp
     src/app/game_window.h
+    src/app/scene_controller.cpp
+    src/app/scene_controller.h
+    src/app/scene_types.h
+    src/audio/audio_types.h
+    src/platform/input_state.cpp
     src/platform/input_state.h
     src/platform/resource_paths.cpp
     src/platform/resource_paths.h
+    src/platform/viewport_transform.cpp
+    src/platform/viewport_transform.h
 
     src/render/asset_store.cpp
     src/render/asset_store.h
@@ -83,6 +90,12 @@ if(BUILD_TESTING)
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         TIMEOUT 30
     )
+
+    add_executable(qt_port_input_scene_tests tests/tst_input_scene.cpp)
+    target_link_libraries(qt_port_input_scene_tests PRIVATE qt_port_core Qt6::Test)
+
+    add_test(NAME qt_port_input_scene COMMAND qt_port_input_scene_tests)
+    set_tests_properties(qt_port_input_scene PROPERTIES TIMEOUT 30)
 
     # C-01 menu hit-testing tests.
     add_executable(qt_port_menu_tests tests/tst_menu_painter.cpp)
