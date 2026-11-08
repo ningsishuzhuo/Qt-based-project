@@ -163,9 +163,13 @@ bool LevelController::advance(GameSession &game, qint64 nowMs, QString *error) {
     });
     if (alive >= level->wave.bossSwitchAliveThreshold)
         return true;
+    // Original SnowApeKing draw size is 180 and its region padding is 64.
+    constexpr qreal kBossDrawHalfSize = 90.0;
+    constexpr qreal kBossRegionPadding = 64.0;
+    constexpr qreal kBossSpawnInset = kBossDrawHalfSize + kBossRegionPadding;
     const QRectF visible = QRectF(state->camera.worldTopLeft, state->camera.logicalSize)
                                .intersected(level->playableBounds)
-                               .adjusted(75, 75, -75, -75);
+                               .adjusted(kBossSpawnInset, kBossSpawnInset, -kBossSpawnInset, -kBossSpawnInset);
     if (!visible.isValid())
         return fail(error, QStringLiteral("Camera viewport is too small for the boss."));
     auto saved = m_random;
