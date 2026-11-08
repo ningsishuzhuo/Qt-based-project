@@ -1,5 +1,7 @@
 #include "game/level/icefield_layout.h"
 
+// Layout rules and seeds ported from Final-Project at 94b4ce9b,
+// Final Project/level_map_obstacle_layout.cpp and level_map_obstacles.cpp.
 #include <algorithm>
 #include <cmath>
 
