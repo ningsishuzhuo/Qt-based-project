@@ -1,3 +1,4 @@
+
 cmake_minimum_required(VERSION 3.21)
 project(FinalProjectQt VERSION 0.1.0 LANGUAGES CXX)
 
@@ -30,6 +31,9 @@ add_library(qt_port_core STATIC
     src/render/asset_store.h
     src/render/sprite_draw.cpp
     src/render/sprite_draw.h
+
+    src/ui/menu_painter.cpp
+    src/ui/menu_painter.h
 )
 target_include_directories(qt_port_core PUBLIC src)
 target_link_libraries(qt_port_core PUBLIC Qt6::Widgets qt_port_game)
@@ -53,26 +57,42 @@ function(deploy_assets target)
         VERBATIM
     )
 endfunction()
+
 deploy_assets(final_project_qt)
 
 include(CTest)
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
+
     add_executable(qt_port_tests tests/tst_platform.cpp)
     target_link_libraries(qt_port_tests PRIVATE qt_port_core Qt6::Test)
+
     # Keep this target's post-build asset copy separate from the app's copy when both build in parallel.
     set_target_properties(qt_port_tests PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/platform_tests"
     )
+
     deploy_assets(qt_port_tests)
+
     add_test(NAME qt_port_platform COMMAND qt_port_tests)
     set_tests_properties(qt_port_platform PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         TIMEOUT 30
     )
 
+    # C-01 menu hit-testing tests.
+    add_executable(qt_port_menu_tests tests/tst_menu_painter.cpp)
+    target_link_libraries(qt_port_menu_tests PRIVATE qt_port_core Qt6::Test)
+
+    add_test(NAME qt_port_menu_painter COMMAND qt_port_menu_tests)
+    set_tests_properties(qt_port_menu_painter PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        TIMEOUT 30
+    )
+
     add_executable(qt_port_game_tests tests/tst_game_session.cpp)
     target_link_libraries(qt_port_game_tests PRIVATE qt_port_game Qt6::Test)
+
     add_test(NAME qt_port_game_session COMMAND qt_port_game_tests)
     set_tests_properties(qt_port_game_session PROPERTIES TIMEOUT 30)
 endif()
