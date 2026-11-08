@@ -14,6 +14,11 @@
 
 namespace QtPort {
 
+struct PendingMoonRainHit {
+    EntityId effectId = 0;
+    int damage = 0;
+};
+
 struct GameSession::SessionData {
     GameState state;
     LevelDefinition level;
@@ -24,9 +29,8 @@ struct GameSession::SessionData {
     bool actorsUpdated = false;
     qint64 activeStepMs = -1;
     bool attackHeld = false;
-    EntityId moonEffectId = 0;
-    bool moonRainDamagePending = false;
-    int moonRainDamage = 0;
+    EntityId moonChargeEffectId = 0;
+    std::vector<PendingMoonRainHit> pendingMoonRainHits;
 };
 
 namespace {
@@ -127,12 +131,18 @@ int moonRainChargeSeconds(qint64 elapsedMs) {
     return std::min(seconds, kMoonRainChargeScalingMaxSeconds);
 }
 
-bool isMoonRainEffect(EffectKind kind) { return kind == EffectKind::MoonCharge || kind == EffectKind::MoonRain; }
-
-void eraseMoonRainEffects(GameState &state) {
-    state.effects.erase(std::remove_if(state.effects.begin(), state.effects.end(),
-                                       [](const EffectView &effect) { return isMoonRainEffect(effect.kind); }),
-                        state.effects.end());
+void clearMoonCharge(GameState &state, EntityId &chargeEffectId) {
+    if (chargeEffectId != 0) {
+        state.effects.erase(std::remove_if(state.effects.begin(), state.effects.end(),
+                                           [chargeEffectId](const EffectView &effect) {
+                                               return effect.id == chargeEffectId &&
+                                                      effect.kind == EffectKind::MoonCharge;
+                                           }),
+                            state.effects.end());
+    }
+    chargeEffectId = 0;
+    state.player.charging = false;
+    state.player.chargeStartedAtMs.reset();
 }
 
 EffectView *findEffect(GameState &state, EntityId id) {
@@ -553,6 +563,7 @@ bool GameSession::initialize(const SessionOptions &options, const LevelDefinitio
         candidate->state.camera.logicalSize = QSizeF(kLogicalWidth, kLogicalHeight);
         candidate->state.camera.worldTopLeft = cameraTopLeftFor(level.worldBounds, level.playerSpawn);
         candidate->state.effects.reserve(8);
+        candidate->pendingMoonRainHits.reserve(8);
         candidate->state.player.character = definition->id;
         candidate->state.player.pose.worldPosition = level.playerSpawn;
         candidate->state.player.pose.actionStartedAtMs = nowMs;
@@ -648,12 +659,7 @@ bool GameSession::updateActors(const InputFrame &input, qint64 nowMs, QString *e
     GameState &state = m_session->state;
     for (const InputEvent &event : input.events) {
         if (event.kind == InputEventKind::FocusLost) {
-            eraseMoonRainEffects(state);
-            m_session->moonEffectId = 0;
-            m_session->moonRainDamagePending = false;
-            m_session->moonRainDamage = 0;
-            state.player.charging = false;
-            state.player.chargeStartedAtMs.reset();
+            clearMoonCharge(state, m_session->moonChargeEffectId);
             m_session->attackHeld = false;
             continue;
         }
@@ -661,10 +667,7 @@ bool GameSession::updateActors(const InputFrame &input, qint64 nowMs, QString *e
             continue;
         }
         if (event.kind == InputEventKind::Pressed && event.insideViewport && !m_session->attackHeld) {
-            eraseMoonRainEffects(state);
-            m_session->moonEffectId = 0;
-            m_session->moonRainDamagePending = false;
-            m_session->moonRainDamage = 0;
+            clearMoonCharge(state, m_session->moonChargeEffectId);
             m_session->attackHeld = true;
 
             if (state.player.hp > 0) {
@@ -683,7 +686,7 @@ bool GameSession::updateActors(const InputFrame &input, qint64 nowMs, QString *e
                 charge.startedAtMs = nowMs;
                 charge.endsAtMs = saturatingAdd(nowMs, kMoonRainChargeDurationMs);
                 state.effects.push_back(charge);
-                m_session->moonEffectId = effectId;
+                m_session->moonChargeEffectId = effectId;
                 state.player.charging = true;
                 state.player.chargeStartedAtMs = nowMs;
             }
@@ -693,12 +696,9 @@ bool GameSession::updateActors(const InputFrame &input, qint64 nowMs, QString *e
                 continue;
             }
 
-            EffectView *charge = findEffect(state, m_session->moonEffectId);
+            EffectView *charge = findEffect(state, m_session->moonChargeEffectId);
             if (!charge || charge->kind != EffectKind::MoonCharge || !state.player.chargeStartedAtMs) {
-                eraseMoonRainEffects(state);
-                m_session->moonEffectId = 0;
-                state.player.charging = false;
-                state.player.chargeStartedAtMs.reset();
+                clearMoonCharge(state, m_session->moonChargeEffectId);
                 continue;
             }
 
@@ -708,10 +708,7 @@ bool GameSession::updateActors(const InputFrame &input, qint64 nowMs, QString *e
             const int energyCost = std::min(
                 kMoonRainEnergyCostCap, kMoonRainEnergyCostBase + chargeSeconds * kMoonRainEnergyCostBonusPerSecond);
             if (state.player.energy < static_cast<float>(energyCost)) {
-                eraseMoonRainEffects(state);
-                m_session->moonEffectId = 0;
-                state.player.charging = false;
-                state.player.chargeStartedAtMs.reset();
+                clearMoonCharge(state, m_session->moonChargeEffectId);
                 continue;
             }
 
@@ -721,11 +718,10 @@ bool GameSession::updateActors(const InputFrame &input, qint64 nowMs, QString *e
             charge->phase = EffectPhase::Active;
             charge->startedAtMs = nowMs;
             charge->endsAtMs = saturatingAdd(nowMs, kMoonRainDurationMs);
-            state.player.charging = false;
-            state.player.chargeStartedAtMs.reset();
-            m_session->moonRainDamage =
-                std::min(kMoonRainDamagePerTickCap, chargeSeconds * kMoonRainDamageBonusPerSecond);
-            m_session->moonRainDamagePending = true;
+            const int damage = std::min(kMoonRainDamagePerTickCap, chargeSeconds * kMoonRainDamageBonusPerSecond);
+            const EntityId releasedEffectId = m_session->moonChargeEffectId;
+            clearMoonCharge(state, m_session->moonChargeEffectId);
+            m_session->pendingMoonRainHits.push_back({releasedEffectId, damage});
         }
     }
 
@@ -777,14 +773,14 @@ bool GameSession::updateCombat(qint64 nowMs, QString *error) {
 
     GameState &state = m_session->state;
     if (state.player.charging && state.player.chargeStartedAtMs) {
-        if (EffectView *charge = findEffect(state, m_session->moonEffectId)) {
+        if (EffectView *charge = findEffect(state, m_session->moonChargeEffectId)) {
             charge->radius = moonRainRadius(elapsedSince(nowMs, *state.player.chargeStartedAtMs));
         }
     }
 
-    if (m_session->moonRainDamagePending) {
-        EffectView *rain = findEffect(state, m_session->moonEffectId);
-        if (rain && rain->kind == EffectKind::MoonRain && m_session->moonRainDamage > 0) {
+    for (const PendingMoonRainHit &pendingHit : m_session->pendingMoonRainHits) {
+        EffectView *rain = findEffect(state, pendingHit.effectId);
+        if (rain && rain->kind == EffectKind::MoonRain && rain->radius > 0.0 && pendingHit.damage > 0) {
             const qreal effectiveRadius = rain->radius + kMinerHitRadius;
             const qreal radiusSquared = effectiveRadius * effectiveRadius;
             for (EnemyState &enemy : state.enemies) {
@@ -796,16 +792,15 @@ bool GameSession::updateCombat(qint64 nowMs, QString *error) {
                 if (delta.x() * delta.x() + delta.y() * delta.y() > radiusSquared) {
                     continue;
                 }
-                enemy.hp = std::max(0, enemy.hp - m_session->moonRainDamage);
+                enemy.hp = std::max(0, enemy.hp - pendingHit.damage);
                 if (enemy.hp == 0) {
                     enemy.alive = false;
                     setActorAction(enemy.pose, ActorAction::Dead, nowMs);
                 }
             }
         }
-        m_session->moonRainDamagePending = false;
-        m_session->moonRainDamage = 0;
     }
+    m_session->pendingMoonRainHits.clear();
 
     state.camera.worldTopLeft = cameraTopLeftFor(m_session->level.worldBounds, state.player.pose.worldPosition);
     for (EnemyState &enemy : state.enemies) {
@@ -817,8 +812,8 @@ bool GameSession::updateCombat(qint64 nowMs, QString *error) {
                                            return effect.kind == EffectKind::MoonRain && effect.endsAtMs <= nowMs;
                                        }),
                         state.effects.end());
-    if (!findEffect(state, m_session->moonEffectId)) {
-        m_session->moonEffectId = 0;
+    if (!findEffect(state, m_session->moonChargeEffectId)) {
+        m_session->moonChargeEffectId = 0;
     }
 
     m_session->actorsUpdated = false;

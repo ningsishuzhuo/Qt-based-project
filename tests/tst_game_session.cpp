@@ -129,6 +129,8 @@ class GameSessionTest final : public QObject {
     void moonAttackConsumesPressReleaseEdgesAndDamagesOnce();
     void moonRainHonorsOriginalFullChargeCaps();
     void moonAttackMissesAndFocusLossCancelsCharge();
+    void releaseThenPressInOneFramePreservesBothMoonAttacks();
+    void zeroRadiusMoonRainDoesNotHitButShortCrossStepClickDoes();
     void unsupportedCharacterReturnsConcreteError();
     void reinitializeClearsCombatStateAndNewGameIsIndependent();
     void readOnlyStateQueriesDoNotDependOnRedrawFrequency();
@@ -678,6 +680,79 @@ void GameSessionTest::moonAttackMissesAndFocusLossCancelsCharge() {
     QVERIFY(focusSession.state()->effects.empty());
     QCOMPARE(focusSession.state()->player.energy, 150.0F);
     QCOMPARE(focusSession.state()->enemies.front().hp, 5);
+}
+
+void GameSessionTest::releaseThenPressInOneFramePreservesBothMoonAttacks() {
+    GameSession session;
+    LevelController levels;
+    QString error;
+    QVERIFY2(startD02Minimal(session, levels, &error), qPrintable(error));
+    const QPointF target = enemyLogicalPosition(*session.state());
+
+    InputFrame initialPress;
+    initialPress.heldActions.insert(InputAction::Attack);
+    initialPress.events.push_back(attackEvent(InputEventKind::Pressed, 1, target, true));
+    QVERIFY2(runD02Step(session, levels, initialPress, 0, &error), qPrintable(error));
+
+    InputFrame releaseThenPress;
+    releaseThenPress.heldActions.insert(InputAction::Attack);
+    releaseThenPress.events.push_back(attackEvent(InputEventKind::Released, 2, target, true));
+    releaseThenPress.events.push_back(attackEvent(InputEventKind::Pressed, 3, target, true));
+    QVERIFY2(runD02Step(session, levels, releaseThenPress, 600, &error), qPrintable(error));
+
+    QCOMPARE(session.state()->enemies.front().hp, 3);
+    QCOMPARE(session.state()->player.energy, 148.0F);
+    QVERIFY(session.state()->player.charging);
+    QCOMPARE(session.state()->player.chargeStartedAtMs.value(), qint64(600));
+    QCOMPARE(session.state()->effects.size(), std::size_t(2));
+    const auto rain = std::find_if(session.state()->effects.cbegin(), session.state()->effects.cend(),
+                                   [](const EffectView &effect) { return effect.kind == EffectKind::MoonRain; });
+    const auto charge = std::find_if(session.state()->effects.cbegin(), session.state()->effects.cend(),
+                                     [](const EffectView &effect) { return effect.kind == EffectKind::MoonCharge; });
+    QVERIFY(rain != session.state()->effects.cend());
+    QVERIFY(charge != session.state()->effects.cend());
+    QCOMPARE(rain->radius, 39.6);
+
+    InputFrame continueCharge;
+    continueCharge.heldActions.insert(InputAction::Attack);
+    QVERIFY2(runD02Step(session, levels, continueCharge, 630, &error), qPrintable(error));
+    QCOMPARE(session.state()->enemies.front().hp, 3);
+    QVERIFY(session.state()->player.charging);
+}
+
+void GameSessionTest::zeroRadiusMoonRainDoesNotHitButShortCrossStepClickDoes() {
+    GameSession sameStepSession;
+    LevelController sameStepLevels;
+    QString error;
+    QVERIFY2(startD02Minimal(sameStepSession, sameStepLevels, &error), qPrintable(error));
+    const QPointF sameStepTarget = enemyLogicalPosition(*sameStepSession.state());
+    InputFrame sameStepClick;
+    sameStepClick.events.push_back(attackEvent(InputEventKind::Pressed, 1, sameStepTarget, true));
+    sameStepClick.events.push_back(attackEvent(InputEventKind::Released, 2, sameStepTarget, true));
+    QVERIFY2(runD02Step(sameStepSession, sameStepLevels, sameStepClick, 0, &error), qPrintable(error));
+    QCOMPARE(sameStepSession.state()->enemies.front().hp, 5);
+    QCOMPARE(sameStepSession.state()->player.energy, 148.0F);
+    QCOMPARE(sameStepSession.state()->effects.size(), std::size_t(1));
+    QCOMPARE(static_cast<int>(sameStepSession.state()->effects.front().kind), static_cast<int>(EffectKind::MoonRain));
+    QCOMPARE(sameStepSession.state()->effects.front().radius, 0.0);
+    QVERIFY2(runD02Step(sameStepSession, sameStepLevels, InputFrame{}, 30, &error), qPrintable(error));
+    QCOMPARE(sameStepSession.state()->enemies.front().hp, 5);
+
+    GameSession splitStepSession;
+    LevelController splitStepLevels;
+    QVERIFY2(startD02Minimal(splitStepSession, splitStepLevels, &error), qPrintable(error));
+    const QPointF splitStepTarget = enemyLogicalPosition(*splitStepSession.state());
+    InputFrame press;
+    press.heldActions.insert(InputAction::Attack);
+    press.events.push_back(attackEvent(InputEventKind::Pressed, 1, splitStepTarget, true));
+    QVERIFY2(runD02Step(splitStepSession, splitStepLevels, press, 0, &error), qPrintable(error));
+
+    InputFrame release;
+    release.events.push_back(attackEvent(InputEventKind::Released, 2, splitStepTarget, true));
+    QVERIFY2(runD02Step(splitStepSession, splitStepLevels, release, 30, &error), qPrintable(error));
+    QCOMPARE(splitStepSession.state()->enemies.front().hp, 3);
+    QCOMPARE(splitStepSession.state()->player.energy, 148.0F);
+    QVERIFY(std::abs(splitStepSession.state()->effects.front().radius - 1.98) < 0.001);
 }
 
 void GameSessionTest::unsupportedCharacterReturnsConcreteError() {
