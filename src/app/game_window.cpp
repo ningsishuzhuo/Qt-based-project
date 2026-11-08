@@ -115,10 +115,32 @@ void GameWindow::closeEvent(QCloseEvent *event) {
     event->accept();
 }
 
+bool GameWindow::requestScene(const SceneRequest &request, qint64 nowMs, QString *error) {
+    const SceneId before = m_sceneController.scene();
+    if (!m_sceneController.request(request, nowMs, error)) {
+        return false;
+    }
+    if (m_sceneController.scene() != before || m_sceneController.quitRequested()) {
+        m_input.releaseAll();
+    }
+    if (m_sceneController.quitRequested()) {
+        close();
+    }
+    return true;
+}
+
 void GameWindow::advanceSimulation(qint64 nowMs) {
     QString error;
-    if (!m_sceneController.step(m_input.takeFrame(), nowMs, &error)) {
+    const SceneId before = m_sceneController.scene();
+    const InputFrame frame = m_input.takeFrame();
+    const bool succeeded = m_sceneController.step(frame, nowMs, &error);
+    if (!succeeded) {
         m_lastError = error;
+    }
+    if (m_sceneController.scene() != before || m_sceneController.quitRequested()) {
+        m_input.releaseAll();
+    } else if (succeeded) {
+        emit simulationInput(frame, nowMs);
     }
     emit simulationStep(nowMs);
 
