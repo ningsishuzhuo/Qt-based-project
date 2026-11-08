@@ -1,8 +1,11 @@
 #include "game/game_session.h"
+#include "game/level/level_controller.h"
+#include "platform/input_state.h"
 
 #include <QTest>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <set>
 
@@ -72,6 +75,38 @@ bool gameStateCoreMatches(const GameState *state, BattlePhase phase, qint64 nowM
            state->enemies.size() == enemyCount;
 }
 
+bool startD02Minimal(GameSession &session, LevelController &levels, QString *error,
+                     CharacterId character = CharacterId::Moon) {
+    const LevelDefinition *definition = levels.definition(LevelId::IcefieldMinimal);
+    if (!definition) {
+        if (error) {
+            *error = QStringLiteral("IcefieldMinimal definition is missing.");
+        }
+        return false;
+    }
+    SessionOptions options;
+    options.character = character;
+    options.randomSeed = 42;
+    if (!session.initialize(options, *definition, 0, error)) {
+        return false;
+    }
+    levels.reset(options.randomSeed);
+    return levels.start(session, 0, error);
+}
+
+bool runD02Step(GameSession &session, LevelController &levels, const InputFrame &input, qint64 nowMs, QString *error) {
+    return session.updateActors(input, nowMs, error) && levels.advance(session, nowMs, error) &&
+           session.updateCombat(nowMs, error);
+}
+
+InputEvent attackEvent(InputEventKind kind, quint64 sequence, QPointF logicalPosition, bool insideViewport) {
+    return {sequence, kind, InputAction::Attack, false, logicalPosition, insideViewport};
+}
+
+QPointF enemyLogicalPosition(const GameState &state) {
+    return state.enemies.front().pose.worldPosition - state.camera.worldTopLeft;
+}
+
 } // namespace
 
 class GameSessionTest final : public QObject {
@@ -88,6 +123,15 @@ class GameSessionTest final : public QObject {
     void bossStageReplacesNormalGroupAtomically();
     void bossDisabledAndInvalidCommandsLeaveStateUnchanged();
     void endAndReinitializeIsolateSessions();
+    void updateMethodsEnforceInitializationAndStepOrder();
+    void moonMovementUsesFixedStepAndHorizontalFacing();
+    void movementClampsAtMapBoundsAndBlocksObstacles();
+    void moonAttackConsumesPressReleaseEdgesAndDamagesOnce();
+    void moonRainHonorsOriginalFullChargeCaps();
+    void moonAttackMissesAndFocusLossCancelsCharge();
+    void unsupportedCharacterReturnsConcreteError();
+    void reinitializeClearsCombatStateAndNewGameIsIndependent();
+    void readOnlyStateQueriesDoNotDependOnRedrawFrequency();
 };
 
 void GameSessionTest::definitionsUseRuntimeValuesAndRejectUnknownIds() {
@@ -426,6 +470,295 @@ void GameSessionTest::endAndReinitializeIsolateSessions() {
     QVERIFY(gameStateCoreMatches(session.state(), BattlePhase::Ready, 75, 5, 0));
     QCOMPARE(session.state()->obstacles.front().id, EntityId(1));
     QCOMPARE(static_cast<int>(session.result().outcome), static_cast<int>(GameOutcome::None));
+}
+
+void GameSessionTest::updateMethodsEnforceInitializationAndStepOrder() {
+    GameSession session;
+    LevelController levels;
+    QString error;
+    InputFrame input;
+    QVERIFY(!session.updateActors(input, 0, &error));
+    QVERIFY(!error.isEmpty());
+    QVERIFY(!session.updateCombat(0, &error));
+    QVERIFY(!error.isEmpty());
+
+    QVERIFY2(startD02Minimal(session, levels, &error), qPrintable(error));
+    const GameState *before = session.state();
+    QVERIFY(before);
+    QVERIFY(!session.updateCombat(0, &error));
+    QVERIFY(!error.isEmpty());
+    QCOMPARE(session.state()->nowMs, qint64(0));
+
+    QVERIFY2(session.updateActors(input, 0, &error), qPrintable(error));
+    QVERIFY(!session.updateActors(input, 0, &error));
+    QVERIFY(!error.isEmpty());
+    QVERIFY(!session.updateCombat(30, &error));
+    QVERIFY(!error.isEmpty());
+    QCOMPARE(session.state()->nowMs, qint64(0));
+    QVERIFY2(session.updateCombat(0, &error), qPrintable(error));
+    QVERIFY(!session.updateActors(input, 0, &error));
+    QVERIFY(!error.isEmpty());
+
+    QVERIFY2(runD02Step(session, levels, input, 30, &error), qPrintable(error));
+    QCOMPARE(session.state()->nowMs, qint64(30));
+}
+
+void GameSessionTest::moonMovementUsesFixedStepAndHorizontalFacing() {
+    GameSession session;
+    LevelController levels;
+    QString error;
+    QVERIFY2(startD02Minimal(session, levels, &error), qPrintable(error));
+
+    InputFrame diagonal;
+    diagonal.heldActions.insert(InputAction::MoveRight);
+    diagonal.heldActions.insert(InputAction::MoveDown);
+    QVERIFY2(runD02Step(session, levels, diagonal, 0, &error), qPrintable(error));
+    QCOMPARE(session.state()->player.pose.worldPosition, QPointF(1608.0, 1208.0));
+    QVERIFY(session.state()->player.pose.faceRight);
+
+    InputFrame left;
+    left.heldActions.insert(InputAction::MoveLeft);
+    QVERIFY2(runD02Step(session, levels, left, 30, &error), qPrintable(error));
+    QCOMPARE(session.state()->player.pose.worldPosition, QPointF(1600.0, 1208.0));
+    QVERIFY(!session.state()->player.pose.faceRight);
+
+    InputFrame up;
+    up.heldActions.insert(InputAction::MoveUp);
+    QVERIFY2(runD02Step(session, levels, up, 60, &error), qPrintable(error));
+    QCOMPARE(session.state()->player.pose.worldPosition, QPointF(1600.0, 1200.0));
+    QVERIFY(!session.state()->player.pose.faceRight);
+}
+
+void GameSessionTest::movementClampsAtMapBoundsAndBlocksObstacles() {
+    GameSession boundarySession;
+    LevelController boundaryLevels;
+    QString error;
+    QVERIFY2(startD02Minimal(boundarySession, boundaryLevels, &error), qPrintable(error));
+    InputFrame right;
+    right.heldActions.insert(InputAction::MoveRight);
+    for (qint64 step = 0; step < 190; ++step) {
+        QVERIFY2(runD02Step(boundarySession, boundaryLevels, right, step * 30, &error), qPrintable(error));
+    }
+    QCOMPARE(boundarySession.state()->player.pose.worldPosition.x(), 3082.0);
+
+    LevelController obstacleLevels;
+    const LevelDefinition *official = obstacleLevels.definition(LevelId::IcefieldMinimal);
+    QVERIFY(official);
+    LevelDefinition obstacleLevel = *official;
+    obstacleLevel.obstacles.clear();
+    obstacleLevel.obstacles.push_back(
+        {ObstacleKind::IceWall, QPointF(1700.0, 1200.0), QSizeF(88.0, 88.0), true, false, 9999});
+
+    GameSession obstacleSession;
+    SessionOptions options;
+    StageCommand command;
+    command.enemies.push_back({EnemyKind::Miner, EnemyTier::Normal, QPointF(1800.0, 1200.0)});
+    QVERIFY2(obstacleSession.initialize(options, obstacleLevel, 0, &error), qPrintable(error));
+    QVERIFY2(obstacleSession.applyStage(command, 0, &error), qPrintable(error));
+    for (qint64 step = 0; step < 4; ++step) {
+        QVERIFY2(runD02Step(obstacleSession, obstacleLevels, right, step * 30, &error), qPrintable(error));
+    }
+    QCOMPARE(obstacleSession.state()->player.pose.worldPosition, QPointF(1624.0, 1200.0));
+}
+
+void GameSessionTest::moonAttackConsumesPressReleaseEdgesAndDamagesOnce() {
+    GameSession session;
+    LevelController levels;
+    QString error;
+    QVERIFY2(startD02Minimal(session, levels, &error), qPrintable(error));
+    const QPointF target = enemyLogicalPosition(*session.state());
+
+    InputFrame press;
+    press.heldActions.insert(InputAction::Attack);
+    press.events.push_back(attackEvent(InputEventKind::Pressed, 1, target, true));
+    QVERIFY2(runD02Step(session, levels, press, 0, &error), qPrintable(error));
+    QVERIFY(session.state()->player.charging);
+    QCOMPARE(static_cast<int>(session.state()->effects.front().kind), static_cast<int>(EffectKind::MoonCharge));
+    QCOMPARE(session.state()->effects.front().worldPosition, session.state()->enemies.front().pose.worldPosition);
+
+    for (qint64 nowMs = 30; nowMs < 1020; nowMs += 30) {
+        InputFrame held;
+        held.heldActions.insert(InputAction::Attack);
+        QVERIFY2(runD02Step(session, levels, held, nowMs, &error), qPrintable(error));
+    }
+    InputFrame releaseOutside;
+    releaseOutside.events.push_back(attackEvent(InputEventKind::Released, 2, QPointF(-10.0, -10.0), false));
+    QVERIFY2(runD02Step(session, levels, releaseOutside, 1020, &error), qPrintable(error));
+    QCOMPARE(session.state()->enemies.front().hp, 1);
+    QVERIFY(session.state()->enemies.front().alive);
+    QCOMPARE(session.state()->player.energy, 147.0F);
+    QVERIFY(!session.state()->player.charging);
+    QCOMPARE(static_cast<int>(session.state()->effects.front().kind), static_cast<int>(EffectKind::MoonRain));
+    QCOMPARE(session.state()->effects.front().worldPosition, session.state()->enemies.front().pose.worldPosition);
+    QVERIFY(std::abs(session.state()->effects.front().radius - 67.32) < 0.01);
+
+    QVERIFY2(runD02Step(session, levels, InputFrame{}, 1050, &error), qPrintable(error));
+    QCOMPARE(session.state()->enemies.front().hp, 1);
+
+    InputFrame secondPress;
+    secondPress.heldActions.insert(InputAction::Attack);
+    secondPress.events.push_back(attackEvent(InputEventKind::Pressed, 3, enemyLogicalPosition(*session.state()), true));
+    QVERIFY2(runD02Step(session, levels, secondPress, 1080, &error), qPrintable(error));
+    for (qint64 nowMs = 1110; nowMs < 1590; nowMs += 30) {
+        InputFrame held;
+        held.heldActions.insert(InputAction::Attack);
+        QVERIFY2(runD02Step(session, levels, held, nowMs, &error), qPrintable(error));
+    }
+    InputFrame secondRelease;
+    secondRelease.events.push_back(attackEvent(InputEventKind::Released, 4, target, true));
+    QVERIFY2(runD02Step(session, levels, secondRelease, 1590, &error), qPrintable(error));
+    QCOMPARE(session.state()->enemies.front().hp, 0);
+    QVERIFY(!session.state()->enemies.front().alive);
+    QCOMPARE(static_cast<int>(session.state()->enemies.front().pose.action), static_cast<int>(ActorAction::Dead));
+    QCOMPARE(session.state()->player.energy, 145.0F);
+    QCOMPARE(static_cast<int>(session.result().outcome), static_cast<int>(GameOutcome::None));
+}
+
+void GameSessionTest::moonRainHonorsOriginalFullChargeCaps() {
+    GameSession session;
+    LevelController levels;
+    QString error;
+    QVERIFY2(startD02Minimal(session, levels, &error), qPrintable(error));
+
+    InputFrame press;
+    press.heldActions.insert(InputAction::Attack);
+    press.events.push_back(attackEvent(InputEventKind::Pressed, 1, enemyLogicalPosition(*session.state()), true));
+    QVERIFY2(runD02Step(session, levels, press, 0, &error), qPrintable(error));
+    for (qint64 nowMs = 30; nowMs < 2520; nowMs += 30) {
+        InputFrame held;
+        held.heldActions.insert(InputAction::Attack);
+        QVERIFY2(runD02Step(session, levels, held, nowMs, &error), qPrintable(error));
+    }
+    InputFrame release;
+    release.events.push_back(attackEvent(InputEventKind::Released, 2, QPointF(-1.0, -1.0), false));
+    QVERIFY2(runD02Step(session, levels, release, 2520, &error), qPrintable(error));
+    QCOMPARE(session.state()->enemies.front().hp, 0);
+    QVERIFY(!session.state()->enemies.front().alive);
+    QCOMPARE(session.state()->player.energy, 145.0F);
+    QCOMPARE(static_cast<int>(session.state()->effects.front().kind), static_cast<int>(EffectKind::MoonRain));
+    QCOMPARE(session.state()->effects.front().radius, 165.0);
+
+    QVERIFY2(runD02Step(session, levels, InputFrame{}, 3390, &error), qPrintable(error));
+    QCOMPARE(session.state()->enemies.front().hp, 0);
+    QCOMPARE(session.state()->effects.size(), std::size_t(1));
+    QVERIFY2(runD02Step(session, levels, InputFrame{}, 3420, &error), qPrintable(error));
+    QVERIFY(session.state()->effects.empty());
+    QCOMPARE(static_cast<int>(session.result().outcome), static_cast<int>(GameOutcome::None));
+}
+
+void GameSessionTest::moonAttackMissesAndFocusLossCancelsCharge() {
+    GameSession missSession;
+    LevelController missLevels;
+    QString error;
+    QVERIFY2(startD02Minimal(missSession, missLevels, &error), qPrintable(error));
+
+    InputFrame completeClick;
+    completeClick.events.push_back(attackEvent(InputEventKind::Pressed, 1, QPointF(0.0, 0.0), true));
+    completeClick.events.push_back(
+        attackEvent(InputEventKind::Released, 2, enemyLogicalPosition(*missSession.state()), true));
+    QVERIFY2(runD02Step(missSession, missLevels, completeClick, 0, &error), qPrintable(error));
+    QCOMPARE(missSession.state()->enemies.front().hp, 5);
+    QVERIFY(missSession.state()->enemies.front().alive);
+    QCOMPARE(missSession.state()->player.energy, 148.0F);
+    QVERIFY(!missSession.state()->player.charging);
+    QVERIFY2(runD02Step(missSession, missLevels, InputFrame{}, 30, &error), qPrintable(error));
+    QCOMPARE(missSession.state()->enemies.front().hp, 5);
+
+    GameSession focusSession;
+    LevelController focusLevels;
+    QVERIFY2(startD02Minimal(focusSession, focusLevels, &error), qPrintable(error));
+    InputFrame press;
+    press.heldActions.insert(InputAction::Attack);
+    press.events.push_back(attackEvent(InputEventKind::Pressed, 1, enemyLogicalPosition(*focusSession.state()), true));
+    QVERIFY2(runD02Step(focusSession, focusLevels, press, 0, &error), qPrintable(error));
+    InputFrame focusLost;
+    focusLost.events.push_back({2, InputEventKind::FocusLost, std::nullopt, false, QPointF(), false});
+    QVERIFY2(runD02Step(focusSession, focusLevels, focusLost, 30, &error), qPrintable(error));
+    QVERIFY(!focusSession.state()->player.charging);
+    QVERIFY(focusSession.state()->effects.empty());
+    QCOMPARE(focusSession.state()->player.energy, 150.0F);
+    QCOMPARE(focusSession.state()->enemies.front().hp, 5);
+}
+
+void GameSessionTest::unsupportedCharacterReturnsConcreteError() {
+    GameSession session;
+    LevelController levels;
+    QString error;
+    QVERIFY2(startD02Minimal(session, levels, &error, CharacterId::Sun), qPrintable(error));
+    QVERIFY(!runD02Step(session, levels, InputFrame{}, 0, &error));
+    QVERIFY(error.contains(QStringLiteral("Moon")));
+    QCOMPARE(session.state()->player.hp, 5);
+    QCOMPARE(session.state()->nowMs, qint64(0));
+}
+
+void GameSessionTest::reinitializeClearsCombatStateAndNewGameIsIndependent() {
+    GameSession session;
+    LevelController levels;
+    QString error;
+    QVERIFY2(startD02Minimal(session, levels, &error), qPrintable(error));
+    InputFrame press;
+    press.heldActions.insert(InputAction::Attack);
+    press.events.push_back(attackEvent(InputEventKind::Pressed, 1, enemyLogicalPosition(*session.state()), true));
+    QVERIFY2(runD02Step(session, levels, press, 0, &error), qPrintable(error));
+    QVERIFY(session.state()->player.charging);
+    QVERIFY(!session.state()->effects.empty());
+
+    const LevelDefinition *definition = levels.definition(LevelId::IcefieldMinimal);
+    QVERIFY(definition);
+    SessionOptions options;
+    options.randomSeed = 91;
+    QVERIFY2(session.initialize(options, *definition, 1000, &error), qPrintable(error));
+    levels.reset(options.randomSeed);
+    QVERIFY2(levels.start(session, 1000, &error), qPrintable(error));
+    QCOMPARE(session.state()->nowMs, qint64(1000));
+    QCOMPARE(session.state()->player.hp, 15);
+    QCOMPARE(session.state()->player.energy, 150.0F);
+    QVERIFY(!session.state()->player.charging);
+    QVERIFY(!session.state()->player.chargeStartedAtMs.has_value());
+    QVERIFY(session.state()->effects.empty());
+    QCOMPARE(session.state()->enemies.size(), std::size_t(1));
+    QCOMPARE(session.state()->enemies.front().hp, 5);
+    QVERIFY(session.state()->enemies.front().alive);
+    QCOMPARE(static_cast<int>(session.result().outcome), static_cast<int>(GameOutcome::None));
+    QVERIFY2(runD02Step(session, levels, InputFrame{}, 1000, &error), qPrintable(error));
+}
+
+void GameSessionTest::readOnlyStateQueriesDoNotDependOnRedrawFrequency() {
+    GameSession baseline;
+    GameSession frequentlyRead;
+    LevelController baselineLevels;
+    LevelController frequentlyReadLevels;
+    QString error;
+    QVERIFY2(startD02Minimal(baseline, baselineLevels, &error), qPrintable(error));
+    QVERIFY2(startD02Minimal(frequentlyRead, frequentlyReadLevels, &error), qPrintable(error));
+
+    for (qint64 step = 0; step < 50; ++step) {
+        InputFrame input;
+        if (step < 10) {
+            input.heldActions.insert(InputAction::MoveRight);
+            input.heldActions.insert(InputAction::MoveDown);
+        }
+        const qint64 nowMs = step * 30;
+        QVERIFY2(runD02Step(baseline, baselineLevels, input, nowMs, &error), qPrintable(error));
+        for (int draw = 0; draw < 100; ++draw) {
+            const GameState *snapshot = frequentlyRead.state();
+            QVERIFY(snapshot);
+            QVERIFY(snapshot->nowMs <= nowMs);
+        }
+        QVERIFY2(runD02Step(frequentlyRead, frequentlyReadLevels, input, nowMs, &error), qPrintable(error));
+    }
+
+    const GameState *left = baseline.state();
+    const GameState *right = frequentlyRead.state();
+    QVERIFY(left);
+    QVERIFY(right);
+    QCOMPARE(left->nowMs, right->nowMs);
+    QCOMPARE(left->player.pose.worldPosition, right->player.pose.worldPosition);
+    QCOMPARE(left->player.pose.faceRight, right->player.pose.faceRight);
+    QCOMPARE(left->player.energy, right->player.energy);
+    QCOMPARE(left->enemies.front().hp, right->enemies.front().hp);
+    QCOMPARE(left->enemies.front().alive, right->enemies.front().alive);
+    QCOMPARE(left->effects.size(), right->effects.size());
 }
 
 QTEST_GUILESS_MAIN(GameSessionTest)

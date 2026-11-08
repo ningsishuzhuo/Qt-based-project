@@ -1,5 +1,7 @@
 #include "game/game_session.h"
 
+#include "platform/input_state.h"
+
 #include <algorithm>
 #include <cmath>
 #include <iterator>
@@ -18,6 +20,13 @@ struct GameSession::SessionData {
     RuntimeFlags flags;
     EntityId nextEntityId = 1;
     std::mt19937 randomEngine;
+    bool hasCompletedStep = false;
+    bool actorsUpdated = false;
+    qint64 activeStepMs = -1;
+    bool attackHeld = false;
+    EntityId moonEffectId = 0;
+    bool moonRainDamagePending = false;
+    int moonRainDamage = 0;
 };
 
 namespace {
@@ -25,6 +34,23 @@ namespace {
 constexpr qreal kLogicalWidth = 800.0;
 constexpr qreal kLogicalHeight = 600.0;
 constexpr std::size_t kMaxAliveNormalBattleEnemies = 6;
+// Moon movement and Moon Rain values are from Final-Project@94b4ce9b, level_map_player.cpp and
+// level_map_constants.h. Moon Rain damage is applied once at release, as in level_map_moon_attacks.cpp.
+constexpr qreal kPlayerSpeed = 8.0;
+constexpr qreal kPlayerMapCollisionRadius = 34.0;
+constexpr qreal kPlayerObstacleCollisionRadius = 28.0;
+// Miner hitRadius comes from the normal ranged EnemyCombatParams in game_data.cpp.
+constexpr qreal kMinerHitRadius = 42.0;
+constexpr qreal kMoonRainMaxRadius = 165.0;
+constexpr qreal kMoonRainChargeGrowthPerSecond = 66.0;
+constexpr qint64 kMoonRainChargeDurationMs = 2500;
+constexpr qint64 kMoonRainDurationMs = 900;
+constexpr int kMoonRainChargeScalingMaxSeconds = 5;
+constexpr int kMoonRainDamageBonusPerSecond = 2;
+constexpr int kMoonRainDamagePerTickCap = 10;
+constexpr int kMoonRainEnergyCostBase = 1;
+constexpr int kMoonRainEnergyCostBonusPerSecond = 1;
+constexpr int kMoonRainEnergyCostCap = 5;
 // Ported from the legacy level_map_constants.h collision radii and level_map_obstacle_collision.cpp.
 constexpr qreal kMinerObstacleRadius = 40.0;
 constexpr qreal kSnowApeObstacleRadius = 56.0;
@@ -35,6 +61,143 @@ constexpr int kMaxSpawnPushOutIterations = 10;
 bool isFinite(qreal value) { return std::isfinite(static_cast<double>(value)); }
 
 bool isFinitePoint(const QPointF &point) { return isFinite(point.x()) && isFinite(point.y()); }
+
+struct ObstacleAabb {
+    qreal minX = 0.0;
+    qreal maxX = 0.0;
+    qreal minY = 0.0;
+    qreal maxY = 0.0;
+};
+
+ObstacleAabb obstacleCollisionBounds(const ObstacleDefinition &obstacle);
+bool obstacleBlocks(const ObstacleState &obstacle);
+
+bool fail(QString *error, const QString &message) {
+    if (error) {
+        *error = message;
+    }
+    return false;
+}
+
+bool isValidInputAction(InputAction action) {
+    switch (action) {
+    case InputAction::MoveLeft:
+    case InputAction::MoveRight:
+    case InputAction::MoveUp:
+    case InputAction::MoveDown:
+    case InputAction::Attack:
+    case InputAction::Ultimate:
+    case InputAction::Dash:
+    case InputAction::Minimap:
+    case InputAction::Back:
+    case InputAction::Quit:
+        return true;
+    }
+    return false;
+}
+
+bool isValidInputEventKind(InputEventKind kind) {
+    switch (kind) {
+    case InputEventKind::Pressed:
+    case InputEventKind::Released:
+    case InputEventKind::FocusLost:
+        return true;
+    }
+    return false;
+}
+
+qint64 saturatingAdd(qint64 value, qint64 amount) {
+    return value > std::numeric_limits<qint64>::max() - amount ? std::numeric_limits<qint64>::max() : value + amount;
+}
+
+qint64 elapsedSince(qint64 nowMs, qint64 startMs) { return nowMs >= startMs ? nowMs - startMs : 0; }
+
+qreal moonRainRadius(qint64 elapsedMs) {
+    const qint64 clampedElapsed = std::min(elapsedMs, kMoonRainChargeDurationMs);
+    const qreal growth = static_cast<qreal>(clampedElapsed) * kMoonRainChargeGrowthPerSecond / 1000.0;
+    return std::min(growth, kMoonRainMaxRadius);
+}
+
+int moonRainChargeSeconds(qint64 elapsedMs) {
+    const qint64 clampedElapsed = std::min(elapsedMs, kMoonRainChargeDurationMs);
+    int seconds = static_cast<int>((clampedElapsed * kMoonRainChargeScalingMaxSeconds) / kMoonRainChargeDurationMs);
+    if (seconds < 1 && kMoonRainChargeScalingMaxSeconds > 0) {
+        seconds = 1;
+    }
+    return std::min(seconds, kMoonRainChargeScalingMaxSeconds);
+}
+
+bool isMoonRainEffect(EffectKind kind) { return kind == EffectKind::MoonCharge || kind == EffectKind::MoonRain; }
+
+void eraseMoonRainEffects(GameState &state) {
+    state.effects.erase(std::remove_if(state.effects.begin(), state.effects.end(),
+                                       [](const EffectView &effect) { return isMoonRainEffect(effect.kind); }),
+                        state.effects.end());
+}
+
+EffectView *findEffect(GameState &state, EntityId id) {
+    const auto found = std::find_if(state.effects.begin(), state.effects.end(),
+                                    [id](const EffectView &effect) { return effect.id == id; });
+    return found == state.effects.end() ? nullptr : &*found;
+}
+
+bool intersectsObstacle(const QPointF &position, const ObstacleState &obstacle, qreal radius) {
+    if (!obstacleBlocks(obstacle)) {
+        return false;
+    }
+    const ObstacleAabb bounds = obstacleCollisionBounds(obstacle.definition);
+    const qreal nearestX = std::clamp(position.x(), bounds.minX, bounds.maxX);
+    const qreal nearestY = std::clamp(position.y(), bounds.minY, bounds.maxY);
+    const qreal dx = position.x() - nearestX;
+    const qreal dy = position.y() - nearestY;
+    return dx * dx + dy * dy <= radius * radius;
+}
+
+bool playerPositionBlocked(const QPointF &position, const GameState &state) {
+    return std::any_of(state.obstacles.cbegin(), state.obstacles.cend(), [&position](const ObstacleState &obstacle) {
+        return intersectsObstacle(position, obstacle, kPlayerObstacleCollisionRadius);
+    });
+}
+
+QPointF clampPlayerToPlayableBounds(QPointF position, const QRectF &playableBounds) {
+    qreal minX = playableBounds.left() + kPlayerMapCollisionRadius;
+    qreal maxX = playableBounds.right() - kPlayerMapCollisionRadius;
+    qreal minY = playableBounds.top() + kPlayerMapCollisionRadius;
+    qreal maxY = playableBounds.bottom() - kPlayerMapCollisionRadius;
+    if (minX > maxX) {
+        minX = maxX = (playableBounds.left() + playableBounds.right()) / 2.0;
+    }
+    if (minY > maxY) {
+        minY = maxY = (playableBounds.top() + playableBounds.bottom()) / 2.0;
+    }
+    return QPointF(std::clamp(position.x(), minX, maxX), std::clamp(position.y(), minY, maxY));
+}
+
+QPointF resolvePlayerObstacleCollision(const QPointF &candidate, const QPointF &previous, const GameState &state) {
+    if (!playerPositionBlocked(candidate, state)) {
+        return candidate;
+    }
+    const bool blockXOnly = playerPositionBlocked(QPointF(candidate.x(), previous.y()), state);
+    const bool blockYOnly = playerPositionBlocked(QPointF(previous.x(), candidate.y()), state);
+    if (!blockXOnly) {
+        return QPointF(candidate.x(), previous.y());
+    }
+    if (!blockYOnly) {
+        return QPointF(previous.x(), candidate.y());
+    }
+    return previous;
+}
+
+void setActorAction(ActorPose &pose, ActorAction action, qint64 nowMs) {
+    if (pose.action != action) {
+        pose.action = action;
+        pose.actionStartedAtMs = nowMs;
+    }
+}
+
+bool isPointInsideCamera(const QPointF &point, const CameraState &camera) {
+    return QRectF(camera.worldTopLeft, camera.logicalSize).contains(point);
+}
 
 bool isFiniteRect(const QRectF &rect) {
     return isFinite(rect.x()) && isFinite(rect.y()) && isFinite(rect.width()) && isFinite(rect.height()) &&
@@ -166,13 +329,6 @@ qreal obstacleCollisionScale(ObstacleKind kind) {
     }
     return 1.0;
 }
-
-struct ObstacleAabb {
-    qreal minX = 0.0;
-    qreal maxX = 0.0;
-    qreal minY = 0.0;
-    qreal maxY = 0.0;
-};
 
 ObstacleAabb obstacleCollisionBounds(const ObstacleDefinition &obstacle) {
     const qreal scale = obstacleCollisionScale(obstacle.kind);
@@ -396,6 +552,7 @@ bool GameSession::initialize(const SessionOptions &options, const LevelDefinitio
         candidate->state.phase = BattlePhase::Ready;
         candidate->state.camera.logicalSize = QSizeF(kLogicalWidth, kLogicalHeight);
         candidate->state.camera.worldTopLeft = cameraTopLeftFor(level.worldBounds, level.playerSpawn);
+        candidate->state.effects.reserve(8);
         candidate->state.player.character = definition->id;
         candidate->state.player.pose.worldPosition = level.playerSpawn;
         candidate->state.player.pose.actionStartedAtMs = nowMs;
@@ -428,6 +585,246 @@ bool GameSession::initialize(const SessionOptions &options, const LevelDefinitio
         setPreparationError(error);
         return false;
     }
+}
+
+bool GameSession::updateActors(const InputFrame &input, qint64 nowMs, QString *error) {
+    if (error) {
+        error->clear();
+    }
+    if (!m_session) {
+        return fail(error, QStringLiteral("Cannot update actors before session initialization."));
+    }
+    if (nowMs < 0 || (m_session->hasCompletedStep ? nowMs <= m_session->state.nowMs : nowMs < m_session->state.nowMs)) {
+        return fail(error, QStringLiteral("Actor update time must follow the last completed logical step."));
+    }
+    if (m_session->actorsUpdated) {
+        return fail(error, QStringLiteral("Actors have already been updated for this logical step."));
+    }
+    if (m_session->state.player.character != CharacterId::Moon) {
+        return fail(error, QStringLiteral("D-02 currently supports the Moon character only."));
+    }
+    const LevelDefinition &level = m_session->level;
+    if (level.id != LevelId::IcefieldMinimal || level.wave.bossEnabled || level.wave.normalEnemyCount != 1 ||
+        level.wave.eliteEnemyCount != 0 || m_session->state.enemies.size() != 1 ||
+        m_session->state.enemies.front().kind != EnemyKind::Miner ||
+        m_session->state.enemies.front().tier != EnemyTier::Normal) {
+        return fail(error,
+                    QStringLiteral("D-02 requires IcefieldMinimal with exactly one normal miner and Boss disabled."));
+    }
+    if (m_session->state.phase != BattlePhase::NormalFight) {
+        return fail(error, QStringLiteral("Actor updates require the initial normal stage to be active."));
+    }
+    for (InputAction action : input.heldActions) {
+        if (!isValidInputAction(action)) {
+            return fail(error, QStringLiteral("Input frame contains an unsupported action."));
+        }
+    }
+
+    // Validate event values and reserve all effect IDs before changing the session.
+    EntityId candidateNextId = m_session->nextEntityId;
+    bool candidateAttackHeld = m_session->attackHeld;
+    for (const InputEvent &event : input.events) {
+        if (!isValidInputEventKind(event.kind) || (event.action && !isValidInputAction(*event.action))) {
+            return fail(error, QStringLiteral("Input frame contains an unsupported event."));
+        }
+        if (event.kind == InputEventKind::Pressed && event.action == InputAction::Attack && event.insideViewport &&
+            !isFinitePoint(event.logicalPosition)) {
+            return fail(error, QStringLiteral("Attack target must be a finite logical viewport position."));
+        }
+        if (event.kind == InputEventKind::FocusLost) {
+            candidateAttackHeld = false;
+        } else if (event.action == InputAction::Attack && event.kind == InputEventKind::Pressed &&
+                   event.insideViewport && !candidateAttackHeld) {
+            candidateAttackHeld = true;
+            EntityId unused = 0;
+            if (!takeEntityId(candidateNextId, unused)) {
+                return fail(error, QStringLiteral("Session entity ID space is exhausted."));
+            }
+        } else if (event.action == InputAction::Attack && event.kind == InputEventKind::Released) {
+            candidateAttackHeld = false;
+        }
+    }
+
+    GameState &state = m_session->state;
+    for (const InputEvent &event : input.events) {
+        if (event.kind == InputEventKind::FocusLost) {
+            eraseMoonRainEffects(state);
+            m_session->moonEffectId = 0;
+            m_session->moonRainDamagePending = false;
+            m_session->moonRainDamage = 0;
+            state.player.charging = false;
+            state.player.chargeStartedAtMs.reset();
+            m_session->attackHeld = false;
+            continue;
+        }
+        if (event.action != InputAction::Attack) {
+            continue;
+        }
+        if (event.kind == InputEventKind::Pressed && event.insideViewport && !m_session->attackHeld) {
+            eraseMoonRainEffects(state);
+            m_session->moonEffectId = 0;
+            m_session->moonRainDamagePending = false;
+            m_session->moonRainDamage = 0;
+            m_session->attackHeld = true;
+
+            if (state.player.hp > 0) {
+                EntityId effectId = 0;
+                if (!takeEntityId(m_session->nextEntityId, effectId)) {
+                    return fail(error, QStringLiteral("Session entity ID space is exhausted."));
+                }
+                const QPointF worldTarget = event.logicalPosition + state.camera.worldTopLeft;
+                EffectView charge;
+                charge.id = effectId;
+                charge.kind = EffectKind::MoonCharge;
+                charge.phase = EffectPhase::Telegraph;
+                charge.worldPosition = worldTarget;
+                charge.targetWorldPosition = worldTarget;
+                charge.radius = 0.0;
+                charge.startedAtMs = nowMs;
+                charge.endsAtMs = saturatingAdd(nowMs, kMoonRainChargeDurationMs);
+                state.effects.push_back(charge);
+                m_session->moonEffectId = effectId;
+                state.player.charging = true;
+                state.player.chargeStartedAtMs = nowMs;
+            }
+        } else if (event.kind == InputEventKind::Released && m_session->attackHeld) {
+            m_session->attackHeld = false;
+            if (!state.player.charging || state.player.hp <= 0) {
+                continue;
+            }
+
+            EffectView *charge = findEffect(state, m_session->moonEffectId);
+            if (!charge || charge->kind != EffectKind::MoonCharge || !state.player.chargeStartedAtMs) {
+                eraseMoonRainEffects(state);
+                m_session->moonEffectId = 0;
+                state.player.charging = false;
+                state.player.chargeStartedAtMs.reset();
+                continue;
+            }
+
+            const qint64 elapsedMs = elapsedSince(nowMs, *state.player.chargeStartedAtMs);
+            charge->radius = moonRainRadius(elapsedMs);
+            const int chargeSeconds = moonRainChargeSeconds(elapsedMs);
+            const int energyCost = std::min(
+                kMoonRainEnergyCostCap, kMoonRainEnergyCostBase + chargeSeconds * kMoonRainEnergyCostBonusPerSecond);
+            if (state.player.energy < static_cast<float>(energyCost)) {
+                eraseMoonRainEffects(state);
+                m_session->moonEffectId = 0;
+                state.player.charging = false;
+                state.player.chargeStartedAtMs.reset();
+                continue;
+            }
+
+            state.player.energy = std::clamp(state.player.energy - static_cast<float>(energyCost), 0.0F,
+                                             static_cast<float>(state.player.maxEnergy));
+            charge->kind = EffectKind::MoonRain;
+            charge->phase = EffectPhase::Active;
+            charge->startedAtMs = nowMs;
+            charge->endsAtMs = saturatingAdd(nowMs, kMoonRainDurationMs);
+            state.player.charging = false;
+            state.player.chargeStartedAtMs.reset();
+            m_session->moonRainDamage =
+                std::min(kMoonRainDamagePerTickCap, chargeSeconds * kMoonRainDamageBonusPerSecond);
+            m_session->moonRainDamagePending = true;
+        }
+    }
+
+    const bool left = input.heldActions.contains(InputAction::MoveLeft);
+    const bool right = input.heldActions.contains(InputAction::MoveRight);
+    const bool up = input.heldActions.contains(InputAction::MoveUp);
+    const bool down = input.heldActions.contains(InputAction::MoveDown);
+    const qreal dx = (left == right) ? 0.0 : (left ? -kPlayerSpeed : kPlayerSpeed);
+    const qreal dy = (up == down) ? 0.0 : (up ? -kPlayerSpeed : kPlayerSpeed);
+    if (dx < 0.0) {
+        state.player.pose.faceRight = false;
+    } else if (dx > 0.0) {
+        state.player.pose.faceRight = true;
+    }
+
+    const bool moving = dx != 0.0 || dy != 0.0;
+    if (moving && state.player.hp > 0) {
+        const QPointF previous = state.player.pose.worldPosition;
+        const QPointF candidate = clampPlayerToPlayableBounds(previous + QPointF(dx, dy), level.playableBounds);
+        state.player.pose.worldPosition = resolvePlayerObstacleCollision(candidate, previous, state);
+    }
+
+    const bool castActive =
+        std::any_of(state.effects.cbegin(), state.effects.cend(), [nowMs](const EffectView &effect) {
+            return effect.kind == EffectKind::MoonRain && nowMs < effect.endsAtMs;
+        });
+    const ActorAction action = moving                  ? ActorAction::Walk
+                               : state.player.charging ? ActorAction::Charge
+                               : castActive            ? ActorAction::Cast
+                                                       : ActorAction::Idle;
+    setActorAction(state.player.pose, action, nowMs);
+
+    m_session->attackHeld = candidateAttackHeld;
+    m_session->actorsUpdated = true;
+    m_session->activeStepMs = nowMs;
+    return true;
+}
+
+bool GameSession::updateCombat(qint64 nowMs, QString *error) {
+    if (error) {
+        error->clear();
+    }
+    if (!m_session) {
+        return fail(error, QStringLiteral("Cannot update combat before session initialization."));
+    }
+    if (!m_session->actorsUpdated || nowMs != m_session->activeStepMs) {
+        return fail(error, QStringLiteral("Combat update must complete the current actor step at the same time."));
+    }
+
+    GameState &state = m_session->state;
+    if (state.player.charging && state.player.chargeStartedAtMs) {
+        if (EffectView *charge = findEffect(state, m_session->moonEffectId)) {
+            charge->radius = moonRainRadius(elapsedSince(nowMs, *state.player.chargeStartedAtMs));
+        }
+    }
+
+    if (m_session->moonRainDamagePending) {
+        EffectView *rain = findEffect(state, m_session->moonEffectId);
+        if (rain && rain->kind == EffectKind::MoonRain && m_session->moonRainDamage > 0) {
+            const qreal effectiveRadius = rain->radius + kMinerHitRadius;
+            const qreal radiusSquared = effectiveRadius * effectiveRadius;
+            for (EnemyState &enemy : state.enemies) {
+                if (!enemy.alive || enemy.hp <= 0 || enemy.kind != EnemyKind::Miner ||
+                    enemy.tier != EnemyTier::Normal) {
+                    continue;
+                }
+                const QPointF delta = enemy.pose.worldPosition - rain->worldPosition;
+                if (delta.x() * delta.x() + delta.y() * delta.y() > radiusSquared) {
+                    continue;
+                }
+                enemy.hp = std::max(0, enemy.hp - m_session->moonRainDamage);
+                if (enemy.hp == 0) {
+                    enemy.alive = false;
+                    setActorAction(enemy.pose, ActorAction::Dead, nowMs);
+                }
+            }
+        }
+        m_session->moonRainDamagePending = false;
+        m_session->moonRainDamage = 0;
+    }
+
+    state.camera.worldTopLeft = cameraTopLeftFor(m_session->level.worldBounds, state.player.pose.worldPosition);
+    for (EnemyState &enemy : state.enemies) {
+        enemy.visible = isPointInsideCamera(enemy.pose.worldPosition, state.camera);
+    }
+    state.nowMs = nowMs;
+    state.effects.erase(std::remove_if(state.effects.begin(), state.effects.end(),
+                                       [nowMs](const EffectView &effect) {
+                                           return effect.kind == EffectKind::MoonRain && effect.endsAtMs <= nowMs;
+                                       }),
+                        state.effects.end());
+    if (!findEffect(state, m_session->moonEffectId)) {
+        m_session->moonEffectId = 0;
+    }
+
+    m_session->actorsUpdated = false;
+    m_session->hasCompletedStep = true;
+    m_session->activeStepMs = -1;
+    return true;
 }
 
 bool GameSession::applyStage(const StageCommand &command, qint64 nowMs, QString *error) {
