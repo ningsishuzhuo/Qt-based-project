@@ -102,6 +102,8 @@ releaseAll 清空原始状态、动作持续状态和事件队列。失焦处理
 
 沿用 `GameWindow::simulationStep(qint64 nowMs)`。时间使用单调递增的 qint64 毫秒，同一步全部模块使用同一个 nowMs。绝对时间可为 0，尚未发生的时间以 optional 或显式状态表示。
 
+A-02 额外提供 `GameWindow::simulationInput(InputFrame input, qint64 nowMs)`，将窗口每步取得的同一输入帧交给同步接入方；场景变化、退出或步骤失败时不发送该帧。一次事件只在首个追赶步出现，后续步仍发送持续状态。A-04 将真实战斗组装进 SceneController 的唯一逻辑步时，应只消费一次该帧，不得同时通过信号和内部路径重复更新。原 `simulationStep` 仍为时间通知，不单独消费输入。
+
 每次信号推进一个 30ms 逻辑步。移动和按帧计算的攻击每步推进一次，冷却、技能结束、结果返回按绝对 nowMs 判断。沿用最多追赶 3 步和丢弃积压的现有调度，丢弃后 nowMs 可能跨越较长间隔。玩家耗能等原版按时间差计算的机制保留其 100ms 差值上限。最后完整步的时间保存为 GameState::nowMs，绘制使用该值选择动画。
 
 世界和逻辑画面单位为逻辑像素，左上原点，X 向右、Y 向下。基础逻辑画面固定 800×600，窗口坐标使用 Qt 设备独立坐标。摄像机类型位于 `src/game/game_state.h`，由 D 持有和更新。变换位于 `src/platform/viewport_transform.h`，由 A 实现。
@@ -307,6 +309,8 @@ explicit SceneController(LevelId launchLevelId = LevelId::Icefield);
 SceneId SceneController::scene() const;
 bool SceneController::request(const SceneRequest& request, qint64 nowMs, QString* error);
 bool SceneController::step(InputFrame input, qint64 nowMs, QString* error);
+bool SceneController::enterResult(const GameResult& result, qint64 nowMs, QString* error);
+bool GameWindow::requestScene(const SceneRequest& request, qint64 nowMs, QString* error);
 void UiController::enter(SceneId scene, qint64 nowMs);
 void UiController::leave(SceneId scene);
 std::vector<SceneRequest> UiController::update(const UiContext& context);
@@ -317,6 +321,8 @@ void UiController::draw(QPainter& painter, const UiContext& context) const;
 launchLevelId 在构造时按值保存，限定为本节两种关卡，同一控制器内跨局保持。非法枚举值在开始请求时返回参数错误。
 
 request 成功 true，非法状态/参数 false 并填写 error，保留原场景和原局。StartGame 必须携带有效角色，仅在 CharacterSelect 接受。Restart 仅在 Result 且延时满足时接受，采用最近一次成功启动的角色、关卡、seed 与 flags。其他请求 character 为空。
+
+C 通过 GameWindow::requestScene 向窗口持有的控制器提交请求；成功引起场景变化时窗口清空输入，失败不清空。游戏真实结束后由 A-04 在 Playing 调用 enterResult，传入 D 给出的有效结果及返回时间；A-02 不制造游戏结果。该入口只接受带完成时间和返回时间的胜负结果，失败保留原场景。
 
 MainMenu 可打开选角或设置，CharacterSelect/Settings/Playing 可返回 MainMenu。Logo 达到 1800ms 后接受 BackToMenu，Result 的普通 BackToMenu 请求需达到 returnAllowedAtMs。Quit 结束应用。窗口关闭事件直接进入 A 的退出清理。
 
