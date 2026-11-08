@@ -6,6 +6,14 @@
 
 #include <QtTest>
 
+namespace QtPort {
+// D-02 is not available yet. Place the controller in Playing so that the
+// production result transition can be exercised without inventing a game.
+struct SceneControllerTestAccess {
+    static void playing(SceneController &controller) { controller.m_scene = SceneId::Playing; }
+};
+} // namespace QtPort
+
 class InputAndSceneTest final : public QObject {
     Q_OBJECT
 
@@ -111,6 +119,65 @@ class InputAndSceneTest final : public QObject {
         f4.events = {{1, QtPort::InputEventKind::Pressed, QtPort::InputAction::Quit, true, {}, true}};
         QVERIFY(f4Scenes.step(f4, 1830, &error));
         QVERIFY(f4Scenes.quitRequested());
+    }
+
+    void resultTimingAndKeyboardPriority() {
+        using namespace QtPort;
+        const GameResult result{GameOutcome::Victory, 0, 3000};
+        QString error;
+        auto makeKey = [](std::optional<InputAction> action) {
+            InputFrame input;
+            input.events.push_back({1, InputEventKind::Pressed, action, true, {}, true});
+            return input;
+        };
+        SceneController early;
+        SceneControllerTestAccess::playing(early);
+        QVERIFY(early.enterResult(result, 0, &error));
+        QVERIFY(!early.request({SceneRequestKind::BackToMenu, std::nullopt}, 2999, &error));
+        QVERIFY(!early.request({SceneRequestKind::Restart, std::nullopt}, 2999, &error));
+        QVERIFY(early.step(makeKey(std::nullopt), 2999, &error));
+        QCOMPARE(early.scene(), SceneId::Result);
+        QVERIFY(early.step(makeKey(InputAction::Back), 3000, &error));
+        QCOMPARE(early.scene(), SceneId::MainMenu);
+
+        SceneController escape;
+        SceneControllerTestAccess::playing(escape);
+        QVERIFY(escape.enterResult(result, 0, &error));
+        QVERIFY(escape.step(makeKey(InputAction::Back), 1, &error));
+        QCOMPARE(escape.scene(), SceneId::MainMenu);
+        SceneController f4Early;
+        SceneControllerTestAccess::playing(f4Early);
+        QVERIFY(f4Early.enterResult(result, 0, &error));
+        QVERIFY(f4Early.step(makeKey(InputAction::Quit), 2999, &error));
+        QVERIFY(f4Early.quitRequested());
+        for (const auto key : {std::optional<InputAction>{}, std::optional<InputAction>{InputAction::Back},
+                               std::optional<InputAction>{InputAction::Quit}}) {
+            SceneController due;
+            SceneControllerTestAccess::playing(due);
+            QVERIFY(due.enterResult(result, 0, &error));
+            QVERIFY(due.step(makeKey(key), 3000, &error));
+            QCOMPARE(due.scene(), SceneId::MainMenu);
+            QVERIFY(!due.quitRequested());
+        }
+        SceneController request;
+        SceneControllerTestAccess::playing(request);
+        QVERIFY(request.enterResult(result, 0, &error));
+        QVERIFY(request.request({SceneRequestKind::BackToMenu, std::nullopt}, 3000, &error));
+        QCOMPARE(request.scene(), SceneId::MainMenu);
+
+        SceneController invalid;
+        QVERIFY(!invalid.enterResult(result, 0, &error));
+        QCOMPARE(invalid.scene(), SceneId::Logo);
+        SceneControllerTestAccess::playing(invalid);
+        QVERIFY(!invalid.enterResult(GameResult{}, 0, &error));
+        QCOMPARE(invalid.scene(), SceneId::Playing);
+        QVERIFY(invalid.enterResult(result, 0, &error));
+        InputFrame mouse;
+        mouse.events.push_back({1, InputEventKind::Pressed, InputAction::Attack, false, {}, true});
+        QVERIFY(invalid.step(mouse, 3000, &error));
+        QCOMPARE(invalid.scene(), SceneId::Result);
+        QVERIFY(!invalid.request({SceneRequestKind::Restart, std::nullopt}, 3000, &error));
+        QVERIFY(error.contains(QStringLiteral("A-04")));
     }
 };
 
