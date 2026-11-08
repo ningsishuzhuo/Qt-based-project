@@ -1,0 +1,98 @@
+#include "game/game_session.h"
+#include "game/level/level_controller.h"
+#include <QtTest>
+#include <algorithm>
+using namespace QtPort;
+
+class LevelTest : public QObject {
+    Q_OBJECT
+  private slots:
+    void definitionsAndMinimal();
+    void schedulingAndReset();
+    void manySeedsAndFailureRollback();
+};
+void LevelTest::definitionsAndMinimal() {
+    LevelController controller;
+    auto level = controller.definition(LevelId::Icefield);
+    QVERIFY(level);
+    QCOMPARE(level->worldBounds, QRectF(0, 0, 3200, 2400));
+    QCOMPARE(level->wave.normalEnemyCount, 40);
+    QCOMPARE(level->wave.eliteEnemyCount, 10);
+    QVERIFY(!level->obstacles.empty());
+    QVERIFY(!controller.definition(static_cast<LevelId>(999)));
+    const auto *minimal = controller.definition(LevelId::IcefieldMinimal);
+    QCOMPARE(minimal->obstacles.size(), level->obstacles.size());
+    GameSession game;
+    QString error;
+    QVERIFY2(game.initialize(SessionOptions{}, *minimal, 0, &error), qPrintable(error));
+    QVERIFY2(controller.start(game, 0, &error), qPrintable(error));
+    QCOMPARE(game.state()->enemies.size(), std::size_t(1));
+    QCOMPARE(game.state()->enemies[0].pose.worldPosition, QPointF(1800, 1200));
+    QVERIFY(controller.advance(game, 1, &error));
+    QCOMPARE(game.state()->phase, BattlePhase::NormalFight);
+    game.end();
+    QVERIFY(!controller.advance(game, 1, &error));
+}
+void LevelTest::schedulingAndReset() {
+    LevelController controller;
+    GameSession a, b;
+    QString error;
+    SessionOptions options;
+    const auto *level = controller.definition(LevelId::Icefield);
+    controller.reset(42);
+    QVERIFY2(a.initialize(options, *level, 0, &error), qPrintable(error));
+    QVERIFY2(controller.start(a, 0, &error), qPrintable(error));
+    QCOMPARE(a.state()->enemies.size(), std::size_t(50));
+    QCOMPARE(std::count_if(a.state()->enemies.begin(), a.state()->enemies.end(),
+                           [](const EnemyState &e) { return e.alive; }),
+             6);
+    controller.reset(42);
+    QVERIFY2(b.initialize(options, *level, 0, &error), qPrintable(error));
+    QVERIFY2(controller.start(b, 0, &error), qPrintable(error));
+    for (std::size_t i = 0; i < a.state()->enemies.size(); ++i)
+        QCOMPARE(a.state()->enemies[i].pose.worldPosition, b.state()->enemies[i].pose.worldPosition);
+    QVERIFY(controller.advance(a, 1, &error));
+    QCOMPARE(a.state()->phase, BattlePhase::NormalFight);
+    // D-02 is not yet implemented; simulate its updates to test the scheduler
+    // boundary.
+    auto *mutableState = const_cast<GameState *>(a.state());
+    int alive = 0;
+    for (auto &e : mutableState->enemies)
+        if (e.alive && ++alive > 5) {
+            e.alive = false;
+            e.hp = 0;
+        }
+    QVERIFY(controller.advance(a, 2, &error));
+    QCOMPARE(a.state()->phase, BattlePhase::NormalFight);
+    mutableState = const_cast<GameState *>(a.state());
+    for (auto &e : mutableState->enemies)
+        if (e.alive) {
+            e.alive = false;
+            e.hp = 0;
+            break;
+        }
+    QVERIFY2(controller.advance(a, 3, &error), qPrintable(error));
+    QCOMPARE(a.state()->phase, BattlePhase::BossFight);
+    QCOMPARE(a.state()->enemies.size(), std::size_t(51));
+    QVERIFY(controller.advance(a, 4, &error));
+    QCOMPARE(a.state()->enemies.size(), std::size_t(51));
+}
+void LevelTest::manySeedsAndFailureRollback() {
+    LevelController c;
+    QString error;
+    for (quint32 seed = 0; seed < 200; ++seed) {
+        GameSession game;
+        c.reset(seed);
+        QVERIFY(game.initialize(SessionOptions{}, *c.definition(LevelId::Icefield), 100, &error));
+        QVERIFY2(!c.start(game, 99, &error), "Past stage time must be rejected");
+        QVERIFY2(c.start(game, 100, &error), qPrintable(error));
+        GameSession reference;
+        c.reset(seed);
+        QVERIFY(reference.initialize(SessionOptions{}, *c.definition(LevelId::Icefield), 100, &error));
+        QVERIFY2(c.start(reference, 100, &error), qPrintable(error));
+        for (std::size_t i = 0; i < game.state()->enemies.size(); ++i)
+            QCOMPARE(game.state()->enemies[i].pose.worldPosition, reference.state()->enemies[i].pose.worldPosition);
+    }
+}
+QTEST_GUILESS_MAIN(LevelTest)
+#include "tst_level_controller.moc"
