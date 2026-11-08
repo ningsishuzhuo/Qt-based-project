@@ -21,10 +21,13 @@ class GameWindow final : public QWidget {
     const SceneController &sceneController() const { return m_sceneController; }
     const ViewportTransform &viewportTransform() const { return m_viewport; }
     bool hasLogo() const { return !m_logo.isNull(); }
+    bool requestScene(const SceneRequest &request, qint64 nowMs, QString *error = nullptr);
 
   signals:
     // One simulation step per signal, with a monotonic timestamp in ms.
     void simulationStep(qint64 nowMs);
+    // Delivered once per unchanged logical step. Consumers must not take the frame again.
+    void simulationInput(QtPort::InputFrame input, qint64 nowMs);
 
   protected:
     void paintEvent(QPaintEvent *event) override;
