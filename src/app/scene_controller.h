@@ -17,8 +17,11 @@ class SceneController final {
 
     bool request(const SceneRequest &request, qint64 nowMs, QString *error = nullptr);
     bool step(InputFrame input, qint64 nowMs, QString *error = nullptr);
+    // A-04 calls this after D commits an actual battle outcome.
+    bool enterResult(const GameResult &result, qint64 nowMs, QString *error = nullptr);
 
   private:
+    friend struct SceneControllerTestAccess;
     bool transition(SceneId scene, qint64 nowMs, QString *error);
     bool handleKeyboardEvent(const InputEvent &event, qint64 nowMs, QString *error);
     bool acceptsBack(qint64 nowMs) const;
@@ -29,6 +32,7 @@ class SceneController final {
     qint64 m_lastStepMs = -1;
     bool m_quitRequested = false;
     bool m_logoQuitPending = false;
+    GameResult m_result;
 };
 
 } // namespace QtPort
