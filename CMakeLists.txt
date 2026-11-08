@@ -16,6 +16,10 @@ add_library(qt_port_game STATIC
     src/game/game_types.cpp
     src/game/game_types.h
     src/game/level/level_definition.h
+    src/game/level/icefield_layout.cpp
+    src/game/level/icefield_layout.h
+    src/game/level/level_controller.cpp
+    src/game/level/level_controller.h
 )
 target_include_directories(qt_port_game PUBLIC src)
 target_link_libraries(qt_port_game PUBLIC Qt6::Core)
@@ -89,6 +93,11 @@ if(BUILD_TESTING)
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         TIMEOUT 30
     )
+
+    add_executable(qt_port_level_tests tests/tst_level_controller.cpp)
+    target_link_libraries(qt_port_level_tests PRIVATE qt_port_game Qt6::Test)
+    add_test(NAME qt_port_level_controller COMMAND qt_port_level_tests)
+    set_tests_properties(qt_port_level_controller PROPERTIES TIMEOUT 30)
 
     add_executable(qt_port_game_tests tests/tst_game_session.cpp)
     target_link_libraries(qt_port_game_tests PRIVATE qt_port_game Qt6::Test)
