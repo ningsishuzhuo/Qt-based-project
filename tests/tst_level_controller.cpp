@@ -10,6 +10,9 @@ class LevelTest : public QObject {
     void definitionsAndMinimal();
     void schedulingAndReset();
     void manySeedsAndFailureRollback();
+    void bossSpawnRespectsViewportAndMapEdges();
+    void endedGameDoesNotAdvance();
+    void tooSmallViewportPreservesStateAndRandomness();
 };
 void LevelTest::definitionsAndMinimal() {
     LevelController controller;
@@ -103,6 +106,103 @@ void LevelTest::manySeedsAndFailureRollback() {
         QVERIFY2(c.advance(game, 101, &error), qPrintable(error));
         QCOMPARE(game.state()->phase, BattlePhase::BossFight);
     }
+}
+
+void LevelTest::bossSpawnRespectsViewportAndMapEdges() {
+    // Each camera overlaps one or two playable edges; interior placement is also checked.
+    const std::vector<QPointF> cameraPositions = {{0, 900},  {2400, 900}, {1200, 0},    {1200, 1800}, {0, 0},
+                                                  {2400, 0}, {0, 1800},   {2400, 1800}, {1200, 900}};
+    for (const QPointF &camera : cameraPositions) {
+        for (quint32 seed = 0; seed < 20; ++seed) {
+            LevelController controller;
+            controller.reset(seed);
+            GameSession game;
+            QString error;
+            const auto *level = controller.definition(LevelId::Icefield);
+            QVERIFY2(game.initialize(SessionOptions{}, *level, 0, &error), qPrintable(error));
+            QVERIFY2(controller.start(game, 0, &error), qPrintable(error));
+            // D-02 is pending; simulate its updates and camera for this interface test.
+            auto *state = const_cast<GameState *>(game.state());
+            state->camera.worldTopLeft = camera;
+            for (auto &enemy : state->enemies) {
+                enemy.alive = false;
+                enemy.hp = 0;
+            }
+            const QRectF intersection = QRectF(camera, state->camera.logicalSize).intersected(level->playableBounds);
+            QVERIFY2(controller.advance(game, 1, &error), qPrintable(error));
+            const auto it = std::find_if(game.state()->enemies.begin(), game.state()->enemies.end(),
+                                         [](const EnemyState &e) { return e.tier == EnemyTier::Boss; });
+            QVERIFY(it != game.state()->enemies.end());
+            const QPointF position = it->pose.worldPosition;
+            // 90 is half the visual size; another 64 preserves the original region padding.
+            QVERIFY(position.x() - intersection.left() >= 154.0);
+            QVERIFY(intersection.right() - position.x() >= 154.0);
+            QVERIFY(position.y() - intersection.top() >= 154.0);
+            QVERIFY(intersection.bottom() - position.y() >= 154.0);
+        }
+    }
+}
+
+void LevelTest::endedGameDoesNotAdvance() {
+    for (const GameOutcome outcome : {GameOutcome::Defeat, GameOutcome::Victory}) {
+        LevelController controller;
+        GameSession game;
+        QString error;
+        QVERIFY(game.initialize(SessionOptions{}, *controller.definition(LevelId::Icefield), 0, &error));
+        QVERIFY2(controller.start(game, 0, &error), qPrintable(error));
+        auto *state = const_cast<GameState *>(game.state());
+        for (auto &enemy : state->enemies) {
+            enemy.alive = false;
+            enemy.hp = 0;
+        }
+        state->result = {outcome, 1, 3001};
+        const auto oldCount = state->enemies.size();
+        const auto oldFirstId = state->enemies.front().id;
+        QVERIFY2(controller.advance(game, 2, &error), qPrintable(error));
+        QCOMPARE(game.state()->phase, BattlePhase::NormalFight);
+        QCOMPARE(game.state()->enemies.size(), oldCount);
+        QCOMPARE(game.state()->enemies.front().id, oldFirstId);
+        QCOMPARE(game.state()->result.outcome, outcome);
+    }
+}
+
+void LevelTest::tooSmallViewportPreservesStateAndRandomness() {
+    LevelController controller;
+    GameSession game;
+    QString error;
+    controller.reset(41);
+    QVERIFY(game.initialize(SessionOptions{}, *controller.definition(LevelId::Icefield), 0, &error));
+    QVERIFY2(controller.start(game, 0, &error), qPrintable(error));
+    auto *state = const_cast<GameState *>(game.state());
+    for (auto &enemy : state->enemies) {
+        enemy.alive = false;
+        enemy.hp = 0;
+    }
+    state->camera.worldTopLeft = QPointF(1200, 900);
+    state->camera.logicalSize = QSizeF(308, 308);
+    const auto oldFirstId = state->enemies.front().id;
+    QVERIFY(!controller.advance(game, 1, &error));
+    QVERIFY(!error.isEmpty());
+    QCOMPARE(game.state()->phase, BattlePhase::NormalFight);
+    QCOMPARE(game.state()->enemies.front().id, oldFirstId);
+
+    state = const_cast<GameState *>(game.state());
+    state->camera.logicalSize = QSizeF(800, 600);
+    QVERIFY2(controller.advance(game, 1, &error), qPrintable(error));
+    const QPointF actual = game.state()->enemies.back().pose.worldPosition;
+
+    LevelController reference;
+    reference.reset(41);
+    GameSession other;
+    QVERIFY(other.initialize(SessionOptions{}, *reference.definition(LevelId::Icefield), 0, &error));
+    QVERIFY2(reference.start(other, 0, &error), qPrintable(error));
+    auto *otherState = const_cast<GameState *>(other.state());
+    for (auto &enemy : otherState->enemies) {
+        enemy.alive = false;
+        enemy.hp = 0;
+    }
+    QVERIFY2(reference.advance(other, 1, &error), qPrintable(error));
+    QCOMPARE(actual, other.state()->enemies.back().pose.worldPosition);
 }
 QTEST_GUILESS_MAIN(LevelTest)
 #include "tst_level_controller.moc"
