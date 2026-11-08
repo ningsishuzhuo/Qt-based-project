@@ -92,6 +92,16 @@ void LevelTest::manySeedsAndFailureRollback() {
         QVERIFY2(c.start(reference, 100, &error), qPrintable(error));
         for (std::size_t i = 0; i < game.state()->enemies.size(); ++i)
             QCOMPARE(game.state()->enemies[i].pose.worldPosition, reference.state()->enemies[i].pose.worldPosition);
+        auto *state = const_cast<GameState *>(game.state());
+        int retained = 0;
+        for (auto &enemy : state->enemies) {
+            if (enemy.alive && ++retained > 4) {
+                enemy.alive = false;
+                enemy.hp = 0;
+            }
+        }
+        QVERIFY2(c.advance(game, 101, &error), qPrintable(error));
+        QCOMPARE(game.state()->phase, BattlePhase::BossFight);
     }
 }
 QTEST_GUILESS_MAIN(LevelTest)
