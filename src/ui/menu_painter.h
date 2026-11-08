@@ -36,31 +36,42 @@ enum class SettingsPanel {
     Volume
 };
 
-// Draws and hit-tests the legacy menu pages. It does not own AssetStore, scene state,
-// audio playback, or GameSession. The AssetStore must outlive this object.
+// Draws and hit-tests the legacy menu pages.
+// It does not own AssetStore, scene state, audio playback, or GameSession.
+// The AssetStore must outlive this object.
+//
+// All pointer coordinates must use the 800x600 logical canvas coordinate system.
 class MenuPainter final {
 public:
     explicit MenuPainter(AssetStore& assets);
 
     bool load(QString* error = nullptr);
 
-    void drawMainMenu(QPainter& painter, const QPointF& pointerPosition = QPointF(-1.0, -1.0)) const;
+    void drawMainMenu(
+        QPainter& painter,
+        const QPointF& pointerLogical = QPointF(-1.0, -1.0)) const;
+
     void drawCharacterSelect(
         QPainter& painter,
         CharacterId selectedCharacter,
         qint64 nowMs,
         qint64 characterAnimationStartedAtMs,
-        const QPointF& pointerPosition = QPointF(-1.0, -1.0)) const;
+        const QPointF& pointerLogical = QPointF(-1.0, -1.0)) const;
+
     void drawSettings(
         QPainter& painter,
         SettingsPanel panel,
         int backgroundVolume,
         int gameVolume,
-        const QPointF& pointerPosition = QPointF(-1.0, -1.0)) const;
+        const QPointF& pointerLogical = QPointF(-1.0, -1.0)) const;
 
-    MenuHit hitTestMainMenu(const QPointF& position) const;
-    MenuHit hitTestCharacterSelect(const QPointF& position) const;
-    MenuHit hitTestSettings(const QPointF& position, SettingsPanel panel) const;
+    MenuHit hitTestMainMenu(const QPointF& pointerLogical) const;
+
+    MenuHit hitTestCharacterSelect(const QPointF& pointerLogical) const;
+
+    MenuHit hitTestSettings(
+        const QPointF& pointerLogical,
+        SettingsPanel panel) const;
 
     static QRectF mainMenuButtonRect(int index);
     static QRectF characterActionRect(int index);
@@ -69,12 +80,14 @@ public:
 
 private:
     AssetStore& m_assets;
+
     const QImage* m_background = nullptr;
     const QImage* m_menuButtons[3] = {nullptr, nullptr, nullptr};
     const QImage* m_menuHoverButtons[3] = {nullptr, nullptr, nullptr};
     const QImage* m_portraits[3] = {nullptr, nullptr, nullptr};
     const QImage* m_characterIcons[3] = {nullptr, nullptr, nullptr};
     const GifClip* m_characterGifs[3] = {nullptr, nullptr, nullptr};
+
     QString m_fontFamily;
     bool m_loaded = false;
 };
