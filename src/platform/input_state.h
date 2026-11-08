@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QMetaType>
 #include <QPointF>
 #include <QSet>
 #include <Qt>
@@ -68,3 +69,5 @@ class InputState final {
 };
 
 } // namespace QtPort
+
+Q_DECLARE_METATYPE(QtPort::InputFrame)
