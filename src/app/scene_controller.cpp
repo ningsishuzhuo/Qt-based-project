@@ -64,7 +64,7 @@ bool SceneController::request(const SceneRequest &request, qint64 nowMs, QString
         }
         return transition(SceneId::MainMenu, nowMs, error);
     case SceneRequestKind::Restart:
-        if (m_scene != SceneId::Result) {
+        if (m_scene != SceneId::Result || !m_result.returnAllowedAtMs || nowMs < *m_result.returnAllowedAtMs) {
             break;
         }
         if (error) {
@@ -80,6 +80,25 @@ bool SceneController::request(const SceneRequest &request, qint64 nowMs, QString
         *error = QStringLiteral("Scene request is invalid for the current scene.");
     }
     return false;
+}
+
+bool SceneController::enterResult(const GameResult &result, qint64 nowMs, QString *error) {
+    if (error) {
+        error->clear();
+    }
+    if (m_scene != SceneId::Playing || result.outcome == GameOutcome::None || !result.finishedAtMs ||
+        !result.returnAllowedAtMs || *result.finishedAtMs < 0 || *result.finishedAtMs > nowMs ||
+        *result.returnAllowedAtMs < *result.finishedAtMs || (m_lastStepMs >= 0 && nowMs < m_lastStepMs)) {
+        if (error) {
+            *error = QStringLiteral("A valid completed game and monotonic result time are required.");
+        }
+        return false;
+    }
+    if (!transition(SceneId::Result, nowMs, error)) {
+        return false;
+    }
+    m_result = result;
+    return true;
 }
 
 bool SceneController::step(InputFrame input, qint64 nowMs, QString *error) {
@@ -139,6 +158,9 @@ bool SceneController::handleKeyboardEvent(const InputEvent &event, qint64 nowMs,
     }
 
     if (m_scene == SceneId::Result) {
+        if (m_result.returnAllowedAtMs && nowMs >= *m_result.returnAllowedAtMs) {
+            return transition(SceneId::MainMenu, nowMs, error);
+        }
         if (event.action == InputAction::Quit) {
             m_quitRequested = true;
             return true;
@@ -171,7 +193,10 @@ bool SceneController::acceptsBack(qint64 nowMs) const {
     if (m_scene == SceneId::Logo) {
         return nowMs >= kLogoDurationMs;
     }
-    return m_scene != SceneId::Result;
+    if (m_scene == SceneId::Result) {
+        return m_result.returnAllowedAtMs && nowMs >= *m_result.returnAllowedAtMs;
+    }
+    return true;
 }
 
 } // namespace QtPort
