@@ -118,3 +118,19 @@ if(BUILD_TESTING)
     add_test(NAME qt_port_game_session COMMAND qt_port_game_tests)
     set_tests_properties(qt_port_game_session PROPERTIES TIMEOUT 30)
 endif()
+
+
+# --- B-02 Game Renderer ---
+target_sources(qt_port_core PRIVATE
+    src/render/game_renderer.h
+    src/render/game_renderer.cpp
+)
+
+
+# B-02: offscreen render-only regression tests.
+if(BUILD_TESTING)
+    add_executable(qt_port_renderer_tests tests/tst_game_renderer.cpp)
+    target_link_libraries(qt_port_renderer_tests PRIVATE qt_port_core Qt6::Test)
+    add_test(NAME qt_port_game_renderer COMMAND qt_port_renderer_tests)
+    set_tests_properties(qt_port_game_renderer PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
+endif()
