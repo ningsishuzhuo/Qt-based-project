@@ -6,12 +6,14 @@
 #include "render/sprite_draw.h"
 
 #include <QColor>
+#include <QFont>
 #include <QImage>
 #include <QPainter>
 #include <QPen>
 #include <QSize>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <utility>
@@ -39,7 +41,8 @@ void drawAtWorldCenter(QPainter& painter,
                        const QSizeF& logicalSize,
                        const CameraState& camera,
                        bool mirrorX = false,
-                       qreal rotationDegrees = 0.0) {
+                       qreal rotationDegrees = 0.0,
+                       qreal opacity = 1.0) {
     if (image.isNull() || logicalSize.isEmpty()) {
         return;
     }
@@ -48,11 +51,97 @@ void drawAtWorldCenter(QPainter& painter,
                              center.y() - logicalSize.height() / 2.0,
                              logicalSize.width(), logicalSize.height());
     drawSprite(painter, image,
-               SpriteDraw{QRect{}, destination, mirrorX, rotationDegrees, 1.0});
+               SpriteDraw{QRect{}, destination, mirrorX, rotationDegrees, opacity});
 }
 
 QRectF worldRectToLogical(const QRectF& rect, const CameraState& camera) {
     return QRectF(worldToLogical(rect.topLeft(), camera), rect.size());
+}
+
+
+unsigned int hashTile(int tileX, int tileY) {
+    const unsigned int x = static_cast<unsigned int>(tileX);
+    const unsigned int y = static_cast<unsigned int>(tileY);
+    unsigned int hash = x * 73856093u;
+    hash ^= y * 19349663u;
+    hash ^= (x + y) * 83492791u;
+    return hash;
+}
+
+float hash01(unsigned int key) {
+    unsigned int value = key * 747796405u + 2891336453u;
+    value = ((value >> ((value >> 28u) + 4u)) ^ value) * 277803737u;
+    value = (value >> 22u) ^ value;
+    return static_cast<float>(value & 0x00FFFFFFu) /
+           static_cast<float>(0x01000000u);
+}
+
+int floorDiv(int value, int divisor) {
+    if (divisor <= 0) {
+        return 0;
+    }
+    if (value >= 0) {
+        return value / divisor;
+    }
+    return -(((-value) + divisor - 1) / divisor);
+}
+
+QColor iceGroundTileColor(unsigned int hash) {
+    static const std::array<QColor, 6> palette = {
+        QColor(188, 206, 214), QColor(176, 197, 206),
+        QColor(166, 190, 201), QColor(157, 183, 196),
+        QColor(148, 176, 191), QColor(198, 214, 222)
+    };
+    return palette[hash % palette.size()];
+}
+
+QColor iceGroundAccentColor(unsigned int hash) {
+    static const std::array<QColor, 5> palette = {
+        QColor(131, 168, 185), QColor(143, 177, 193),
+        QColor(120, 156, 175), QColor(204, 220, 227),
+        QColor(154, 186, 200)
+    };
+    return palette[(hash >> 20u) % palette.size()];
+}
+
+void drawMoonChargeCountdown(QPainter& painter, const GameState& state) {
+    if (!state.player.charging || !state.player.chargeStartedAtMs) {
+        return;
+    }
+
+    constexpr qint64 kChargeDurationMs = 2500;
+    constexpr int kBoxCount = 5;
+    constexpr qreal kBoxSize = 12.0;
+    constexpr qreal kBoxGap = 9.0;
+    constexpr qreal kPlayerDrawSize = 96.0;
+    constexpr qreal kTotalWidth =
+        kBoxCount * kBoxSize + (kBoxCount - 1) * kBoxGap;
+
+    const qint64 elapsed = std::clamp(
+        state.nowMs - *state.player.chargeStartedAtMs,
+        qint64(0), kChargeDurationMs);
+    const int filledCount = static_cast<int>(
+        elapsed * kBoxCount / kChargeDurationMs);
+
+    const QPointF playerCenter =
+        worldToLogical(state.player.pose.worldPosition, state.camera);
+    const qreal baseX = playerCenter.x() - kPlayerDrawSize / 2.0 +
+                        (kPlayerDrawSize - kTotalWidth) / 2.0;
+    const qreal baseY = playerCenter.y() - kPlayerDrawSize / 2.0 - 26.0;
+
+    painter.save();
+    for (int index = 0; index < kBoxCount; ++index) {
+        const QRectF box(baseX + index * (kBoxSize + kBoxGap),
+                         baseY, kBoxSize, kBoxSize);
+        if (index < filledCount) {
+            painter.fillRect(box, QColor(146, 92, 240));
+            painter.setPen(QPen(QColor(Qt::white), 1.0));
+        } else {
+            painter.setPen(QPen(QColor(152, 72, 234), 1.0));
+        }
+        painter.drawRect(box);
+    }
+    painter.restore();
 }
 
 QString obstacleImagePath(ObstacleKind kind) {
@@ -146,7 +235,13 @@ bool GameRenderer::prepare(CharacterId character,
         !requireImage(QStringLiteral("character/爱神/粒子.png"),
                       Transparency::BlackKey, candidate.playerBullet) ||
         !requireImage(QStringLiteral("character/冰原/矿工/矩形子弹_蓝.png"),
-                      Transparency::BlackKey, candidate.minerBullet)) {
+                      Transparency::BlackKey, candidate.minerBullet) ||
+        !requireImage(QStringLiteral("character/冰原/item/冰原墙壁.png"),
+                      Transparency::BlackKey, candidate.iceWall) ||
+        !requireImage(QStringLiteral("character/月神/月神瞄准圈.png"),
+                      Transparency::BlackKey, candidate.moonRainAimCircle) ||
+        !requireImage(QStringLiteral("character/月神/月神箭雨.png"),
+                      Transparency::BlackKey, candidate.moonRainArrow)) {
         return false;
     }
 
@@ -202,6 +297,9 @@ void GameRenderer::draw(QPainter& painter,
     painter.save();
     painter.setClipRect(QRectF(QPointF(0, 0), state.camera.logicalSize));
     drawGround(painter, state);
+    // The original renders Moon Rain telegraphs and arrows after the map,
+    // but before depth-sorted actors and obstacles.
+    drawEffects(painter, state);
     drawWorldSorted(painter, state);
     drawHud(painter, state);
     painter.restore();
@@ -214,42 +312,285 @@ void GameRenderer::reset() {
 }
 
 void GameRenderer::drawGround(QPainter& painter, const GameState& state) const {
+    constexpr int kIceGroundTileSize = 44;
+    constexpr int kIceWallThickness = 84;
+
     const CameraState& camera = state.camera;
     const QRectF viewport(QPointF(0, 0), camera.logicalSize);
-    // DrawRegions / DrawGrid equivalent with Qt primitives. Palette and
-    // spacing require final comparison with original level_map_core.cpp.
-    painter.fillRect(viewport, QColor(11, 20, 31));
-    painter.fillRect(worldRectToLogical(m_worldBounds, camera), QColor(35, 56, 72));
-    painter.fillRect(worldRectToLogical(m_playableBounds, camera), QColor(46, 70, 84));
+    const int mapLeft = static_cast<int>(std::lround(m_worldBounds.left()));
+    const int mapTop = static_cast<int>(std::lround(m_worldBounds.top()));
+    const int mapRight = static_cast<int>(std::lround(m_worldBounds.right()));
+    const int mapBottom = static_cast<int>(std::lround(m_worldBounds.bottom()));
+    const int groundLeft = static_cast<int>(std::lround(m_playableBounds.left()));
+    const int groundTop = static_cast<int>(std::lround(m_playableBounds.top()));
+    const int groundRight = static_cast<int>(std::lround(m_playableBounds.right()));
+    const int groundBottom = static_cast<int>(std::lround(m_playableBounds.bottom()));
 
-    // Ground-level rails go below actors rather than participating in depth
-    // sorting with standing obstacles.
+    // Port of the fixed original level_map_background.cpp:
+    // DrawRegions() -> DrawIceGroundPixelStyle() -> DrawIceWallPerimeter().
+    painter.fillRect(viewport, QColor(10, 28, 48));
+    painter.fillRect(worldRectToLogical(m_playableBounds, camera),
+                     QColor(178, 199, 208));
+
+    const int minTileX = floorDiv(groundLeft, kIceGroundTileSize);
+    const int minTileY = floorDiv(groundTop, kIceGroundTileSize);
+    const int maxTileX = floorDiv(
+        groundRight + kIceGroundTileSize - 1, kIceGroundTileSize);
+    const int maxTileY = floorDiv(
+        groundBottom + kIceGroundTileSize - 1, kIceGroundTileSize);
+
+    for (int tileY = minTileY; tileY <= maxTileY; ++tileY) {
+        for (int tileX = minTileX; tileX <= maxTileX; ++tileX) {
+            const int worldX = tileX * kIceGroundTileSize;
+            const int worldY = tileY * kIceGroundTileSize;
+            const int clippedLeft = std::max(worldX, groundLeft);
+            const int clippedTop = std::max(worldY, groundTop);
+            const int clippedRight = std::min(
+                worldX + kIceGroundTileSize, groundRight);
+            const int clippedBottom = std::min(
+                worldY + kIceGroundTileSize, groundBottom);
+            if (clippedLeft >= clippedRight || clippedTop >= clippedBottom) {
+                continue;
+            }
+
+            const QRectF tileRect(
+                clippedLeft - camera.worldTopLeft.x(),
+                clippedTop - camera.worldTopLeft.y(),
+                clippedRight - clippedLeft,
+                clippedBottom - clippedTop);
+            const unsigned int hash = hashTile(tileX, tileY);
+            painter.fillRect(tileRect, iceGroundTileColor(hash));
+
+            if ((hash & 7u) <= 2u) {
+                const int insetX = 5 + static_cast<int>((hash >> 4u) % 10u);
+                const int insetY = 5 + static_cast<int>((hash >> 8u) % 10u);
+                const int patchWidth = kIceGroundTileSize / 2 +
+                    static_cast<int>((hash >> 12u) % 8u);
+                const int patchHeight = kIceGroundTileSize / 2 +
+                    static_cast<int>((hash >> 16u) % 8u);
+                const int patchLeftWorld = worldX + insetX;
+                const int patchTopWorld = worldY + insetY;
+                const int patchRightWorld = patchLeftWorld + patchWidth;
+                const int patchBottomWorld = patchTopWorld + patchHeight;
+                const int patchLeft = std::max(patchLeftWorld, groundLeft);
+                const int patchTop = std::max(patchTopWorld, groundTop);
+                const int patchRight = std::min(patchRightWorld, groundRight);
+                const int patchBottom = std::min(patchBottomWorld, groundBottom);
+                if (patchLeft < patchRight && patchTop < patchBottom) {
+                    painter.fillRect(
+                        QRectF(patchLeft - camera.worldTopLeft.x(),
+                               patchTop - camera.worldTopLeft.y(),
+                               patchRight - patchLeft,
+                               patchBottom - patchTop),
+                        iceGroundAccentColor(hash));
+                }
+            }
+        }
+    }
+
+    // The original tiles the 84x84 ice-wall asset around all four map edges.
+    if (m_preparedAssets.iceWall) {
+        const int cameraX = static_cast<int>(
+            std::floor(camera.worldTopLeft.x()));
+        const int cameraY = static_cast<int>(
+            std::floor(camera.worldTopLeft.y()));
+        const int minWorldX = std::max(mapLeft, cameraX - kIceWallThickness);
+        const int maxWorldX = std::min(
+            mapRight - kIceWallThickness,
+            static_cast<int>(std::ceil(
+                camera.worldTopLeft.x() + camera.logicalSize.width() +
+                kIceWallThickness)));
+        const int minWorldY = std::max(mapTop, cameraY - kIceWallThickness);
+        const int maxWorldY = std::min(
+            mapBottom - kIceWallThickness,
+            static_cast<int>(std::ceil(
+                camera.worldTopLeft.y() + camera.logicalSize.height() +
+                kIceWallThickness)));
+        const int startWorldX = mapLeft +
+            floorDiv(minWorldX - mapLeft, kIceWallThickness) *
+                kIceWallThickness;
+        const int startWorldY = mapTop +
+            floorDiv(minWorldY - mapTop, kIceWallThickness) *
+                kIceWallThickness;
+
+        const auto drawWallTile = [&](int worldX, int worldY) {
+            drawAtWorldCenter(
+                painter, *m_preparedAssets.iceWall,
+                QPointF(worldX + kIceWallThickness / 2.0,
+                        worldY + kIceWallThickness / 2.0),
+                QSizeF(kIceWallThickness, kIceWallThickness), camera);
+        };
+
+        for (int worldX = startWorldX; worldX <= maxWorldX;
+             worldX += kIceWallThickness) {
+            if (worldX < mapLeft ||
+                worldX > mapRight - kIceWallThickness) {
+                continue;
+            }
+            drawWallTile(worldX, mapTop);
+            drawWallTile(worldX, mapBottom - kIceWallThickness);
+        }
+        for (int worldY = startWorldY; worldY <= maxWorldY;
+             worldY += kIceWallThickness) {
+            if (worldY < mapTop ||
+                worldY > mapBottom - kIceWallThickness) {
+                continue;
+            }
+            drawWallTile(mapLeft, worldY);
+            drawWallTile(mapRight - kIceWallThickness, worldY);
+        }
+    }
+
+    // The original inner ice-region trim and hatching are part of the
+    // perimeter treatment, not a grid overlay.
+    const qreal innerLeft = m_playableBounds.left() - camera.worldTopLeft.x();
+    const qreal innerTop = m_playableBounds.top() - camera.worldTopLeft.y();
+    const qreal innerRight = m_playableBounds.right() - camera.worldTopLeft.x();
+    const qreal innerBottom = m_playableBounds.bottom() - camera.worldTopLeft.y();
+    const qreal innerWidth = innerRight - innerLeft;
+    const qreal innerHeight = innerBottom - innerTop;
+
+    painter.fillRect(QRectF(innerLeft - 2.0, innerTop - 10.0,
+                            innerWidth + 4.0, 8.0),
+                     QColor(214, 229, 236));
+    painter.fillRect(QRectF(innerLeft - 2.0, innerBottom + 2.0,
+                            innerWidth + 4.0, 8.0),
+                     QColor(214, 229, 236));
+    painter.fillRect(QRectF(innerLeft - 10.0, innerTop - 2.0,
+                            8.0, innerHeight + 4.0),
+                     QColor(214, 229, 236));
+    painter.fillRect(QRectF(innerRight + 2.0, innerTop - 2.0,
+                            8.0, innerHeight + 4.0),
+                     QColor(214, 229, 236));
+
+    painter.fillRect(QRectF(innerLeft - 1.0, innerTop - 2.0,
+                            innerWidth + 2.0, 10.0),
+                     QColor(128, 156, 170));
+    painter.fillRect(QRectF(innerLeft - 1.0, innerBottom - 8.0,
+                            innerWidth + 2.0, 10.0),
+                     QColor(128, 156, 170));
+    painter.fillRect(QRectF(innerLeft - 2.0, innerTop - 1.0,
+                            10.0, innerHeight + 2.0),
+                     QColor(128, 156, 170));
+    painter.fillRect(QRectF(innerRight - 8.0, innerTop - 1.0,
+                            10.0, innerHeight + 2.0),
+                     QColor(128, 156, 170));
+
+    painter.setPen(QPen(QColor(108, 137, 152), 1.0));
+    for (qreal x = innerLeft; x < innerRight; x += 52.0) {
+        painter.drawLine(QPointF(x, innerTop - 1.0),
+                         QPointF(x + 8.0, innerTop + 7.0));
+        painter.drawLine(QPointF(x, innerBottom + 1.0),
+                         QPointF(x + 8.0, innerBottom - 7.0));
+    }
+    for (qreal y = innerTop; y < innerBottom; y += 52.0) {
+        painter.drawLine(QPointF(innerLeft - 1.0, y),
+                         QPointF(innerLeft + 7.0, y + 8.0));
+        painter.drawLine(QPointF(innerRight + 1.0, y),
+                         QPointF(innerRight - 7.0, y + 8.0));
+    }
+
+    painter.setPen(QPen(QColor(142, 169, 182), 1.0));
+    painter.drawRect(worldRectToLogical(m_worldBounds, camera));
+
+    // Ground-level rails remain below actors, as in the original draw order.
     for (const ObstacleState& obstacle : state.obstacles) {
-        if (obstacle.destroyed || obstacle.definition.kind != ObstacleKind::Rail) {
+        if (obstacle.destroyed ||
+            obstacle.definition.kind != ObstacleKind::Rail) {
             continue;
         }
-        const auto found = m_preparedAssets.obstacles.find(ObstacleKind::Rail);
+        const auto found =
+            m_preparedAssets.obstacles.find(ObstacleKind::Rail);
         if (found != m_preparedAssets.obstacles.end() && found->second) {
-            drawAtWorldCenter(painter, *found->second,
-                obstacle.definition.worldPosition, obstacle.definition.size,
-                camera);
+            drawAtWorldCenter(
+                painter, *found->second,
+                obstacle.definition.worldPosition,
+                obstacle.definition.size, camera);
         }
     }
-    constexpr qreal kGridSize = 80.0;
-    painter.setPen(QPen(QColor(129, 167, 185, 38), 1.0));
-    const qreal left = camera.worldTopLeft.x();
-    const qreal top = camera.worldTopLeft.y();
-    const qreal right = left + camera.logicalSize.width();
-    const qreal bottom = top + camera.logicalSize.height();
-    for (qreal x = std::floor(left / kGridSize) * kGridSize;
-         x <= right; x += kGridSize) {
-        const qreal sx = x - left;
-        painter.drawLine(QPointF(sx, 0), QPointF(sx, viewport.height()));
-    }
-    for (qreal y = std::floor(top / kGridSize) * kGridSize;
-         y <= bottom; y += kGridSize) {
-        const qreal sy = y - top;
-        painter.drawLine(QPointF(0, sy), QPointF(viewport.width(), sy));
+}
+
+void GameRenderer::drawEffects(QPainter& painter, const GameState& state) const {
+    constexpr qreal kMoonRainAimCircleMinDrawSize = 2.0;
+    constexpr qreal kMoonRainAimCircleMaxDrawSize = 420.0;
+    constexpr qreal kMoonRainArrowDrawWidth = 42.0;
+    constexpr qreal kMoonRainArrowDrawHeight = 84.0;
+    constexpr qint64 kMoonRainArrowFallCycleMs = 420;
+    constexpr int kMoonRainArrowCount = 28;
+    constexpr qreal kMoonRainArrowSpawnTopOffset = 210.0;
+
+    for (const EffectView& effect : state.effects) {
+        if (effect.kind != EffectKind::MoonCharge &&
+            effect.kind != EffectKind::MoonRain) {
+            continue;
+        }
+        if (effect.kind == EffectKind::MoonRain &&
+            state.nowMs >= effect.endsAtMs) {
+            continue;
+        }
+
+        if (effect.radius < 0.0) {
+            continue;
+        }
+
+        const qreal opacity =
+            std::clamp(effect.opacity, qreal(0.0), qreal(1.0));
+        const qreal drawSize = std::clamp(
+            std::round(effect.radius * 2.0),
+            kMoonRainAimCircleMinDrawSize,
+            kMoonRainAimCircleMaxDrawSize);
+
+        drawAtWorldCenter(
+            painter, *m_preparedAssets.moonRainAimCircle,
+            QPointF(std::round(effect.worldPosition.x()),
+                    std::round(effect.worldPosition.y())),
+            QSizeF(drawSize, drawSize), state.camera,
+            false, 0.0, opacity);
+
+        if (effect.kind != EffectKind::MoonRain ||
+            effect.radius <= 0.0 ||
+            !m_preparedAssets.moonRainArrow) {
+            continue;
+        }
+
+        const qint64 elapsed =
+            std::max<qint64>(0, state.nowMs - effect.startedAtMs);
+        const qreal startY =
+            effect.worldPosition.y() - effect.radius -
+            kMoonRainArrowSpawnTopOffset;
+        const qreal endY =
+            effect.worldPosition.y() + effect.radius * 0.15;
+        const qreal fallDistance = endY - startY;
+        if (fallDistance <= 1.0) {
+            continue;
+        }
+
+        for (int index = 0; index < kMoonRainArrowCount; ++index) {
+            const unsigned int seedBase =
+                9001u + static_cast<unsigned int>(index) * 131u;
+            const qreal angle =
+                hash01(seedBase + 3u) * 6.2831853;
+            const qreal ring =
+                std::sqrt(hash01(seedBase + 5u)) *
+                effect.radius * 0.96;
+            const qreal worldX =
+                effect.worldPosition.x() + std::cos(angle) * ring;
+            const qint64 phaseOffset = static_cast<qint64>(
+                hash01(seedBase + 7u) *
+                static_cast<float>(kMoonRainArrowFallCycleMs));
+            const qint64 local =
+                (elapsed + phaseOffset) % kMoonRainArrowFallCycleMs;
+            const qreal t =
+                static_cast<qreal>(local) /
+                static_cast<qreal>(kMoonRainArrowFallCycleMs);
+            const qreal worldY = startY + fallDistance * t;
+
+            drawAtWorldCenter(
+                painter, *m_preparedAssets.moonRainArrow,
+                QPointF(std::round(worldX), std::round(worldY)),
+                QSizeF(kMoonRainArrowDrawWidth, kMoonRainArrowDrawHeight),
+                state.camera, false, 0.0, opacity);
+        }
     }
 }
 
@@ -353,6 +694,7 @@ void GameRenderer::drawWorldSorted(QPainter& painter,
                     !playerPose.faceRight
                 );
             }
+            drawMoonChargeCountdown(painter, state);
 
         } else if (item.kind == Kind::Enemy) {
             const EnemyState& enemy = state.enemies[item.index];

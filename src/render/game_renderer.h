@@ -4,7 +4,6 @@
 
 #include <QRectF>
 #include <QString>
-#include <QFont>
 
 #include <map>
 
@@ -48,11 +47,15 @@ private:
         const QImage* minerDeath = nullptr;
         const QImage* playerBullet = nullptr;
         const QImage* minerBullet = nullptr;
+        const QImage* iceWall = nullptr;
+        const QImage* moonRainAimCircle = nullptr;
+        const QImage* moonRainArrow = nullptr;
         const GifClip* torch = nullptr;
         std::map<ObstacleKind, const QImage*> obstacles;
     };
 
     void drawGround(QPainter& painter, const GameState& state) const;
+    void drawEffects(QPainter& painter, const GameState& state) const;
     void drawWorldSorted(QPainter& painter, const GameState& state) const;
     void drawHud(QPainter& painter, const GameState& state) const;
 
