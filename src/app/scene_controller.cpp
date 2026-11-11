@@ -127,7 +127,9 @@ bool SceneController::step(InputFrame input, qint64 nowMs, QString *error) {
         }
     }
 
-    if (m_scene == SceneId::Logo && m_logoQuitPending && nowMs >= kLogoDurationMs) {
+    if (m_scene == SceneId::Logo &&
+        m_logoQuitPending &&
+        nowMs - m_sceneEnteredAtMs >= kLogoDurationMs) {
         m_quitRequested = true;
     }
     return true;
@@ -191,7 +193,7 @@ bool SceneController::acceptsBack(qint64 nowMs) const {
         return false;
     }
     if (m_scene == SceneId::Logo) {
-        return nowMs >= kLogoDurationMs;
+        return nowMs - m_sceneEnteredAtMs >= kLogoDurationMs;
     }
     if (m_scene == SceneId::Result) {
         return m_result.returnAllowedAtMs && nowMs >= *m_result.returnAllowedAtMs;
