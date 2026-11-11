@@ -195,6 +195,9 @@ bool GameWindow::requestScene(
     }
 
     m_lastError.clear();
+    if (error) {
+        error->clear();
+    }
 
     const SceneId after = m_sceneController.scene();
 
