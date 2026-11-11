@@ -327,20 +327,26 @@ class PlatformTest final : public QObject {
         QVERIFY(times[1] > times[0]);
     }
 
-    void requestsUseWindowControllerAndSceneChangesClearInput() {
+        void requestsUseWindowControllerAndSceneChangesClearInput() {
         QtPort::GameWindow window;
         qint64 latestStep = 0;
-        connect(&window, &QtPort::GameWindow::simulationStep, &window, [&](qint64 nowMs) { latestStep = nowMs; });
+        connect(&window, &QtPort::GameWindow::simulationStep, &window, [&latestStep](qint64 nowMs) {
+            latestStep = nowMs;
+        });
         window.show();
         QTRY_VERIFY_WITH_TIMEOUT(latestStep >= 1800, 4000);
         QString error;
+
+        QVERIFY(window.requestScene({QtPort::SceneRequestKind::OpenSettings, std::nullopt}, latestStep, &error));
+        QCOMPARE(window.sceneController().scene(), QtPort::SceneId::Settings);
+
         QTest::keyPress(&window, Qt::Key_W);
         QVERIFY(window.requestScene({QtPort::SceneRequestKind::BackToMenu, std::nullopt}, latestStep, &error));
         QCOMPARE(window.sceneController().scene(), QtPort::SceneId::MainMenu);
         QVERIFY(!window.inputState().isDown(Qt::Key_W));
+
         QVERIFY(window.requestScene({QtPort::SceneRequestKind::OpenSettings, std::nullopt}, latestStep, &error));
         QCOMPARE(window.sceneController().scene(), QtPort::SceneId::Settings);
-
         std::vector<QtPort::InputFrame> frames;
         connect(&window, &QtPort::GameWindow::simulationInput, &window,
                 [&](QtPort::InputFrame frame, qint64) { frames.push_back(std::move(frame)); });

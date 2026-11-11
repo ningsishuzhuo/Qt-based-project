@@ -128,9 +128,12 @@ bool SceneController::step(InputFrame input, qint64 nowMs, QString *error) {
     }
 
     if (m_scene == SceneId::Logo &&
-        m_logoQuitPending &&
         nowMs - m_sceneEnteredAtMs >= kLogoDurationMs) {
-        m_quitRequested = true;
+        if (m_logoQuitPending) {
+            m_quitRequested = true;
+        } else {
+            return transition(SceneId::MainMenu, nowMs, error);
+        }
     }
     return true;
 }

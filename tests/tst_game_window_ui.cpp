@@ -1,4 +1,5 @@
-﻿#include "app/game_window.h"
+﻿
+#include "app/game_window.h"
 
 #include <QElapsedTimer>
 #include <QSignalSpy>
@@ -42,40 +43,30 @@ private:
     static bool enterMainMenu(
         GameWindow &window,
         QString *error = nullptr) {
+
         window.show();
         window.setFocus();
 
-        const qint64 logoTime = waitForStep(window, 1800);
-        if (logoTime < 0) {
-            if (error) {
-                *error = QStringLiteral(
-                    "Timed out waiting for the Logo simulation."
-                );
+        QElapsedTimer timeout;
+        timeout.start();
+
+        while (timeout.elapsed() < 3000) {
+            QCoreApplication::processEvents();
+
+            if (window.sceneController().scene() == SceneId::MainMenu) {
+                return true;
             }
-            return false;
+
+            QTest::qWait(5);
         }
 
-        QString requestError;
-        if (!window.requestScene(
-                {SceneRequestKind::BackToMenu, std::nullopt},
-                logoTime + 1,
-                &requestError)) {
-            if (error) {
-                *error = requestError;
-            }
-            return false;
+        if (error) {
+            *error = QStringLiteral(
+                "Timed out waiting for automatic Logo-to-MainMenu transition."
+            );
         }
 
-        if (window.sceneController().scene() != SceneId::MainMenu) {
-            if (error) {
-                *error = QStringLiteral(
-                    "GameWindow did not enter MainMenu."
-                );
-            }
-            return false;
-        }
-
-        return true;
+        return false;
     }
 
     static qint64 nextRequestTime(GameWindow &window) {
@@ -86,6 +77,7 @@ private:
     static void clickLogical(
         GameWindow &window,
         const QPointF &logicalPosition) {
+
         const QPoint windowPosition =
             window.viewportTransform()
                 .logicalToWindow()
@@ -103,11 +95,28 @@ private:
     static bool clickAndWait(
         GameWindow &window,
         const QPointF &logicalPosition) {
+
         clickLogical(window, logicalPosition);
         return waitForStep(window, 0) >= 0;
     }
 
 private slots:
+    void logoAutomaticallyEntersMainMenu() {
+        GameWindow window;
+
+        window.show();
+        window.setFocus();
+
+        QVERIFY(
+            waitForStep(window, 1800) >= 1800
+        );
+
+        QCOMPARE(
+            window.sceneController().scene(),
+            SceneId::MainMenu
+        );
+    }
+
     void mainMenuMouseClickOpensCharacterSelect() {
         GameWindow window;
 
@@ -126,6 +135,63 @@ private slots:
             window.sceneController().scene(),
             SceneId::CharacterSelect
         );
+    }
+
+    void sceneSwitchFrameDoesNotEmitSimulationInput() {
+        GameWindow window;
+
+        QString error;
+        QVERIFY2(
+            enterMainMenu(window, &error),
+            qPrintable(error)
+        );
+
+        QSignalSpy inputSpy(
+            &window,
+            &GameWindow::simulationInput
+        );
+        QVERIFY(inputSpy.isValid());
+
+        qint64 switchStepTime = -1;
+
+        connect(
+            &window,
+            &GameWindow::simulationStep,
+            &window,
+            [&window, &switchStepTime](qint64 nowMs) {
+                if (switchStepTime < 0 &&
+                    window.sceneController().scene() ==
+                        SceneId::CharacterSelect) {
+                    switchStepTime = nowMs;
+                }
+            }
+        );
+
+        const QPointF buttonCenter =
+            MenuPainter::mainMenuButtonRect(0).center();
+
+        clickLogical(window, buttonCenter);
+
+        QVERIFY(waitForStep(window, 0) >= 0);
+
+        QCOMPARE(
+            window.sceneController().scene(),
+            SceneId::CharacterSelect
+        );
+
+        QVERIFY(switchStepTime >= 0);
+
+        for (const QList<QVariant> &arguments : inputSpy) {
+            QCOMPARE(arguments.size(), 2);
+
+            const qint64 inputTime =
+                arguments.at(1).toLongLong();
+
+            QVERIFY2(
+                inputTime != switchStepTime,
+                "simulationInput must not be emitted on the scene-switch frame."
+            );
+        }
     }
 
     void characterConfirmMouseClickFailsAndCanRetry() {
@@ -192,6 +258,7 @@ private slots:
         // The A-02 contract requests quit after the Logo duration.
         QTRY_VERIFY_WITH_TIMEOUT(!window.isVisible(), 2500);
     }
+
     void characterSelectEscapeReturnsToMainMenu() {
         GameWindow window;
 

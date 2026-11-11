@@ -233,9 +233,6 @@ void GameWindow::advanceSimulation(qint64 nowMs) {
     } else if (m_sceneController.quitRequested()) {
         m_input.releaseAll();
     } else if (succeeded) {
-        // Preserve the existing A-02 signal contract.
-        emit simulationInput(frame, nowMs);
-
         const UiContext context = makeUiContext(nowMs);
 
         m_ui.update(context);
@@ -251,6 +248,14 @@ void GameWindow::advanceSimulation(qint64 nowMs) {
                 m_lastError = requestError;
             }
         }
+    }
+
+    // Do not deliver an input frame if this logical step changed scenes
+    // or requested application exit.
+    if (succeeded &&
+        m_sceneController.scene() == before &&
+        !m_sceneController.quitRequested()) {
+        emit simulationInput(frame, nowMs);
     }
 
     emit simulationStep(nowMs);
