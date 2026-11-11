@@ -1,4 +1,4 @@
-#include "ui_controller.h"
+﻿#include "ui_controller.h"
 
 #include "render/asset_store.h"
 
@@ -7,12 +7,17 @@
 #include <QPainter>
 
 #include <algorithm>
+#include <array>
 #include <utility>
 
 namespace QtPort {
 namespace {
 
-constexpr qint64 kLogoDurationMs = 1800;
+constexpr std::array<CharacterId, 3> kCharacters = {
+    CharacterId::Moon,
+    CharacterId::Sun,
+    CharacterId::Love
+};
 
 bool sameVolumes(const VolumeSettings& left, const VolumeSettings& right) {
     return left.background == right.background &&
@@ -26,9 +31,27 @@ bool isMouseAttackEvent(const InputEvent& event, InputEventKind kind) {
            *event.action == InputAction::Attack;
 }
 
+CharacterId adjacentCharacter(CharacterId current, int direction) {
+    const auto it = std::find(
+        kCharacters.begin(),
+        kCharacters.end(),
+        current);
+
+    const int currentIndex = it == kCharacters.end()
+        ? 0
+        : static_cast<int>(std::distance(kCharacters.begin(), it));
+
+    const int count = static_cast<int>(kCharacters.size());
+    const int nextIndex = (currentIndex + direction + count) % count;
+
+    return kCharacters[static_cast<std::size_t>(nextIndex)];
+}
+
 } // namespace
 
-UiController::UiController(AssetStore& assets, VolumeAdjuster volumeAdjuster)
+UiController::UiController(
+    AssetStore& assets,
+    VolumeAdjuster volumeAdjuster)
     : m_painter(assets),
       m_volumeAdjuster(std::move(volumeAdjuster)) {
 }
@@ -51,12 +74,10 @@ void UiController::enter(SceneId scene, qint64 nowMs) {
             m_selectedCharacter = CharacterId::Moon;
         }
 
-        m_errorMessage.clear();
+        clearRequestError();
         m_characterAnimationStartedAtMs = nowMs;
     } else if (scene == SceneId::Settings) {
         m_settingsPanel = SettingsPanel::Controls;
-    } else if (scene == SceneId::Logo) {
-        m_logoReturnRequested = false;
     }
 }
 
@@ -74,22 +95,14 @@ void UiController::leave(SceneId scene) {
     m_hasEntered = false;
 }
 
-std::vector<SceneRequest> UiController::update(const UiContext& context) {
+std::vector<SceneRequest> UiController::update(
+    const UiContext& context) {
+
     ensureEntered(context);
     synchronizeVolumes(context.volumes);
 
-    if (context.scene == SceneId::Logo &&
-        !m_logoReturnRequested &&
-        context.nowMs >= context.sceneEnteredAtMs &&
-        context.nowMs - context.sceneEnteredAtMs >= kLogoDurationMs) {
-        m_logoReturnRequested = true;
-
-        return {{
-            SceneRequestKind::BackToMenu,
-            std::nullopt
-        }};
-    }
-
+    // Scene transitions, including the Logo transition, are owned
+    // by SceneController rather than UiController.
     return {};
 }
 
@@ -149,8 +162,8 @@ std::vector<SceneRequest> UiController::handleInput(
         if (request.has_value()) {
             requests.push_back(*request);
 
-            // A scene transition/request consumes the rest of this input frame.
-            // This prevents duplicate scene requests.
+            // A scene request consumes the rest of this input frame.
+            // This prevents multiple requests from one click frame.
             break;
         }
     }
@@ -181,7 +194,6 @@ void UiController::draw(
                 ? m_pointerLogical
                 : QPointF(-1.0, -1.0));
 
-        // Display the unsupported-character message without changing pages.
         if (!m_errorMessage.isEmpty()) {
             painter.save();
 
@@ -221,9 +233,17 @@ void UiController::draw(
     case SceneId::Logo:
     case SceneId::Playing:
     case SceneId::Result:
-        // Logo and battle/result rendering are owned by the application/other UI work.
+        // These scenes are rendered by the application or other modules.
         break;
     }
+}
+
+void UiController::setRequestError(const QString& error) {
+    m_errorMessage = error;
+}
+
+void UiController::clearRequestError() {
+    m_errorMessage.clear();
 }
 
 MenuHit UiController::hitTest(
@@ -269,40 +289,38 @@ std::optional<SceneRequest> UiController::activate(
         };
 
     case MenuHit::PreviousCharacter:
-        m_selectedCharacter = static_cast<CharacterId>(
-            (static_cast<int>(m_selectedCharacter) + 2) % 3);
+        m_selectedCharacter = adjacentCharacter(
+            m_selectedCharacter,
+            -1);
 
         m_characterAnimationStartedAtMs = nowMs;
-        m_errorMessage.clear();
+        clearRequestError();
         break;
 
     case MenuHit::NextCharacter:
-        m_selectedCharacter = static_cast<CharacterId>(
-            (static_cast<int>(m_selectedCharacter) + 1) % 3);
+        m_selectedCharacter = adjacentCharacter(
+            m_selectedCharacter,
+            1);
 
         m_characterAnimationStartedAtMs = nowMs;
-        m_errorMessage.clear();
+        clearRequestError();
         break;
 
     case MenuHit::ConfirmCharacter:
-        if (m_selectedCharacter == CharacterId::Moon) {
-            m_errorMessage.clear();
-
-            return SceneRequest{
-                SceneRequestKind::StartGame,
-                CharacterId::Moon
-            };
+        if (!characterDefinition(m_selectedCharacter)) {
+            setRequestError(
+                QStringLiteral("Invalid character selection."));
+            break;
         }
 
-        if (m_selectedCharacter == CharacterId::Sun) {
-            m_errorMessage = QStringLiteral(
-                "当前阶段暂不支持 Sun 角色，请选择 Moon。");
-        } else if (m_selectedCharacter == CharacterId::Love) {
-            m_errorMessage = QStringLiteral(
-                "当前阶段暂不支持 Love 角色，请选择 Moon。");
-        }
+        clearRequestError();
 
-        break;
+        // All defined characters go through the same scene request entry.
+        // SceneController decides whether the selected character is ready.
+        return SceneRequest{
+            SceneRequestKind::StartGame,
+            m_selectedCharacter
+        };
 
     case MenuHit::SettingsBack:
         return SceneRequest{

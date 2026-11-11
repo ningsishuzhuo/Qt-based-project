@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QMetaType>
 #include <QPointF>
 #include <QSet>
 #include <Qt>
@@ -10,24 +11,9 @@
 
 namespace QtPort {
 
-enum class InputAction {
-    MoveLeft,
-    MoveRight,
-    MoveUp,
-    MoveDown,
-    Attack,
-    Ultimate,
-    Dash,
-    Minimap,
-    Back,
-    Quit
-};
+enum class InputAction { MoveLeft, MoveRight, MoveUp, MoveDown, Attack, Ultimate, Dash, Minimap, Back, Quit };
 
-enum class InputEventKind {
-    Pressed,
-    Released,
-    FocusLost
-};
+enum class InputEventKind { Pressed, Released, FocusLost };
 
 struct InputEvent {
     quint64 sequence = 0;
@@ -50,16 +36,16 @@ struct LogicalPoint {
     bool insideViewport = false;
 };
 
+// Stores raw Qt input as well as translated actions. takeFrame transfers only
+// edge events; held actions remain present until their final physical input
+// releases.
 class InputState final {
-public:
+  public:
     QSet<int> heldKeys;
     Qt::MouseButtons heldMouseButtons = Qt::NoButton;
     QPointF mousePosition;
 
-    bool isDown(int key) const {
-        return heldKeys.contains(key);
-    }
-
+    bool isDown(int key) const { return heldKeys.contains(key); }
     InputFrame takeFrame();
 
     void keyPressed(int key);
@@ -70,21 +56,10 @@ public:
     void focusLost();
     void releaseAll();
 
-private:
-    void appendEvent(
-        InputEventKind kind,
-        std::optional<InputAction> action,
-        bool keyboard,
-        const LogicalPoint &point
-    );
-
+  private:
+    void appendEvent(InputEventKind kind, std::optional<InputAction> action, bool keyboard, const LogicalPoint &point);
     bool actionIsHeld(InputAction action) const;
-
-    void updateActionAfterKeyChange(
-        InputAction action,
-        bool wasHeld,
-        InputEventKind kind
-    );
+    void updateActionAfterKeyChange(InputAction action, bool wasHeld, InputEventKind kind);
 
     QSet<InputAction> m_heldActions;
     std::vector<InputEvent> m_events;
@@ -94,3 +69,5 @@ private:
 };
 
 } // namespace QtPort
+
+Q_DECLARE_METATYPE(QtPort::InputFrame)

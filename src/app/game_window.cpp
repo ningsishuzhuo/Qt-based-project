@@ -2,278 +2,301 @@
 
 #include "platform/resource_paths.h"
 
-#include <QColor>
+#include <QCloseEvent>
 #include <QFocusEvent>
-#include <QFont>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QResizeEvent>
+
+#include <algorithm>
 
 namespace QtPort {
+namespace {
 
-GameWindow::GameWindow(QWidget* parent)
+constexpr qreal kLogicalWidth = 800.0;
+constexpr qreal kLogicalHeight = 600.0;
+
+} // namespace
+
+GameWindow::GameWindow(QWidget *parent)
     : QWidget(parent),
-      uiController_(assets_),
-      logo_(ResourcePaths::file(QStringLiteral("logo/logo1.png"))) {
+      m_ui(m_assets, [this](VolumeChannel channel, int delta) {
+          adjustVolume(channel, delta);
+      }),
+      m_logo(ResourcePaths::file(QStringLiteral("logo/logo1.png"))) {
 
     setWindowTitle(QStringLiteral("Final Project — Qt"));
-    resize(800, 600);
-
+    resize(static_cast<int>(kLogicalWidth), static_cast<int>(kLogicalHeight));
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
 
-    // 加载菜单资源。
-    if (!uiController_.load(&assetError_)) {
-        if (assetError_.isEmpty()) {
-            assetError_ = QStringLiteral("菜单资源加载失败。");
-        }
+    m_viewport.resize(size());
+
+    // AssetStore must be alive before UiController loads its resources.
+    if (!m_ui.load(&m_uiLoadError)) {
+        m_lastError = m_uiLoadError;
     }
 
-    elapsed_.start();
+    m_elapsed.start();
 
-    currentScene_ = SceneId::Logo;
-    sceneEnteredAtMs_ = 0;
-    uiController_.enter(currentScene_, sceneEnteredAtMs_);
+    // Initialize the UI lifecycle from the authoritative scene.
+    m_ui.enter(
+        m_sceneController.scene(),
+        m_sceneController.sceneEnteredAtMs());
 
-    timer_.setTimerType(Qt::PreciseTimer);
-    timer_.setInterval(30);
+    m_timer.setTimerType(Qt::PreciseTimer);
+    m_timer.setInterval(30);
 
-    connect(&timer_, &QTimer::timeout, this, [this] {
-        const qint64 now = elapsed_.elapsed();
+    connect(&m_timer, &QTimer::timeout, this, [this] {
+        const qint64 nowMs = m_elapsed.elapsed();
 
-        // 保留原来的模拟步进逻辑。
+        // Catch up briefly without allowing a stalled event loop to freeze the UI.
         int steps = 0;
-
-        while (nextStepMs_ <= now && steps < 3) {
-            emit simulationStep(nextStepMs_);
-            nextStepMs_ += 30;
+        while (m_nextStepMs <= nowMs && steps < 3) {
+            advanceSimulation(m_nextStepMs);
+            m_nextStepMs += 30;
             ++steps;
         }
 
-        if (nextStepMs_ <= now) {
-            nextStepMs_ = now + 30;
+        if (m_nextStepMs <= nowMs) {
+            m_nextStepMs = nowMs + 30;
         }
-
-        // 处理本帧输入。
-        processInput(now);
-
-        // 更新当前页面。
-        const UiContext context = makeUiContext(now);
-        const std::vector<SceneRequest> requests =
-            uiController_.update(context);
-
-        processRequests(requests, now);
 
         update();
     });
 
-    timer_.start();
+    m_timer.start();
 }
 
-LogicalPoint GameWindow::toLogicalPoint(
-    const QPointF& widgetPosition) const {
+void GameWindow::paintEvent(QPaintEvent *) {
+    QPainter painter(this);
+    painter.fillRect(rect(), QColor(32, 36, 48));
 
-    const bool inside =
-        rect().contains(widgetPosition.toPoint()) &&
-        width() > 0 &&
-        height() > 0;
-
-    if (width() <= 0 || height() <= 0) {
-        return {QPointF(-1.0, -1.0), false};
-    }
-
-    const QPointF logicalPosition(
-        widgetPosition.x() * 800.0 / width(),
-        widgetPosition.y() * 600.0 / height());
-
-    return {logicalPosition, inside};
-}
-
-UiContext GameWindow::makeUiContext(qint64 nowMs) const {
-    UiContext context;
-
-    context.scene = currentScene_;
-    context.sceneEnteredAtMs = sceneEnteredAtMs_;
-    context.nowMs = nowMs;
-
-    return context;
-}
-
-void GameWindow::processInput(qint64 nowMs) {
-    const InputFrame frame = input_.takeFrame();
-    const UiContext context = makeUiContext(nowMs);
-
-    const std::vector<SceneRequest> requests =
-        uiController_.handleInput(frame, context);
-
-    processRequests(requests, nowMs);
-}
-
-void GameWindow::processRequests(
-    const std::vector<SceneRequest>& requests,
-    qint64 nowMs) {
-
-    for (const SceneRequest& request : requests) {
-        switch (request.kind) {
-
-        case SceneRequestKind::OpenCharacterSelect:
-            transitionTo(SceneId::CharacterSelect, nowMs);
-            break;
-
-        case SceneRequestKind::OpenSettings:
-            transitionTo(SceneId::Settings, nowMs);
-            break;
-
-        case SceneRequestKind::BackToMenu:
-            transitionTo(SceneId::MainMenu, nowMs);
-            break;
-
-        case SceneRequestKind::StartGame:
-            // 开始游戏请求只转发，不在这里创建 GameSession。
-            // 每次进入选角页面最多发送一次，避免重复点击。
-            if (request.character.has_value() &&
-                !startRequestEmitted_) {
-
-                startRequestEmitted_ = true;
-                emit sceneRequestRequested(request);
-            }
-            break;
-
-        case SceneRequestKind::Restart:
-            emit sceneRequestRequested(request);
-            break;
-
-        case SceneRequestKind::Quit:
-            emit sceneRequestRequested(request);
-            close();
-            return;
-        }
-    }
-}
-
-void GameWindow::transitionTo(SceneId scene, qint64 nowMs) {
-    if (currentScene_ == scene) {
+    if (m_viewport.scale() <= 0.0) {
         return;
     }
 
-    uiController_.leave(currentScene_);
-
-    currentScene_ = scene;
-    sceneEnteredAtMs_ = nowMs;
-
-    if (scene == SceneId::CharacterSelect) {
-        startRequestEmitted_ = false;
-    }
-
-    uiController_.enter(currentScene_, sceneEnteredAtMs_);
-}
-
-void GameWindow::paintEvent(QPaintEvent*) {
-    QPainter painter(this);
-
-    painter.fillRect(rect(), QColor(32, 36, 48));
-
-    // 所有 UI 绘制统一使用 800×600 逻辑画布。
     painter.save();
-    painter.scale(
-        static_cast<qreal>(width()) / 800.0,
-        static_cast<qreal>(height()) / 600.0);
+    painter.setTransform(m_viewport.logicalToWindow());
 
-    if (currentScene_ == SceneId::Logo) {
-        if (!logo_.isNull()) {
-            const QSize size = logo_.size().scaled(
-                600,
-                300,
+    const UiContext context = makeUiContext(m_elapsed.elapsed());
+
+    if (context.scene == SceneId::Logo) {
+        if (!m_logo.isNull()) {
+            const QSize imageSize = m_logo.size().scaled(
+                static_cast<int>(kLogicalWidth * 3.0 / 4.0),
+                static_cast<int>(kLogicalHeight / 2.0),
                 Qt::KeepAspectRatio);
 
             const QRect destination(
                 QPoint(
-                    (800 - size.width()) / 2,
-                    (600 - size.height()) / 2),
-                size);
+                    (static_cast<int>(kLogicalWidth) - imageSize.width()) / 2,
+                    (static_cast<int>(kLogicalHeight) - imageSize.height()) / 2),
+                imageSize);
 
-            painter.drawImage(destination, logo_);
+            painter.drawImage(destination, m_logo);
         } else {
             painter.setPen(Qt::white);
             painter.drawText(
-                QRectF(0.0, 0.0, 800.0, 600.0),
+                QRectF(0.0, 0.0, kLogicalWidth, kLogicalHeight),
                 Qt::AlignCenter,
                 QStringLiteral("Final Project"));
         }
     } else {
-        const UiContext context =
-            makeUiContext(elapsed_.isValid() ? elapsed_.elapsed() : 0);
-
-        uiController_.draw(painter, context);
+        m_ui.draw(painter, context);
     }
 
-    // 显示菜单资源加载错误，便于发现资源问题。
-    if (!assetError_.isEmpty()) {
+    // Resource loading errors remain visible instead of leaving a blank page.
+    if (!m_uiLoadError.isEmpty() &&
+        context.scene != SceneId::Logo) {
+
         painter.save();
-
-        QFont font = painter.font();
-        font.setPointSize(12);
-        font.setBold(true);
-
-        painter.setFont(font);
-        painter.setPen(QColor(255, 80, 80));
-
+        painter.setPen(QColor(255, 100, 100));
         painter.drawText(
-            QRectF(20.0, 560.0, 760.0, 30.0),
+            QRectF(20.0, 550.0, 760.0, 35.0),
             Qt::AlignCenter,
-            assetError_);
-
+            m_uiLoadError);
         painter.restore();
     }
 
     painter.restore();
 }
 
-void GameWindow::keyPressEvent(QKeyEvent* event) {
+void GameWindow::keyPressEvent(QKeyEvent *event) {
     if (!event->isAutoRepeat()) {
-        input_.keyPressed(event->key());
+        m_input.keyPressed(event->key());
     }
 
-    if (event->key() == Qt::Key_Escape ||
-        event->key() == Qt::Key_F4) {
+    event->accept();
+}
+
+void GameWindow::keyReleaseEvent(QKeyEvent *event) {
+    if (!event->isAutoRepeat()) {
+        m_input.keyReleased(event->key());
+    }
+
+    event->accept();
+}
+
+void GameWindow::mouseMoveEvent(QMouseEvent *event) {
+    m_input.mouseMoved(logicalPoint(event->position()));
+    event->accept();
+}
+
+void GameWindow::mousePressEvent(QMouseEvent *event) {
+    m_input.mousePressed(event->button(), logicalPoint(event->position()));
+    event->accept();
+}
+
+void GameWindow::mouseReleaseEvent(QMouseEvent *event) {
+    m_input.mouseReleased(event->button(), logicalPoint(event->position()));
+    event->accept();
+}
+
+void GameWindow::focusOutEvent(QFocusEvent *event) {
+    m_input.focusLost();
+    QWidget::focusOutEvent(event);
+}
+
+void GameWindow::resizeEvent(QResizeEvent *event) {
+    m_viewport.resize(event->size());
+    QWidget::resizeEvent(event);
+}
+
+void GameWindow::closeEvent(QCloseEvent *event) {
+    m_timer.stop();
+    m_input.releaseAll();
+    event->accept();
+}
+
+bool GameWindow::requestScene(
+    const SceneRequest &request,
+    qint64 nowMs,
+    QString *error) {
+
+    const SceneId before = m_sceneController.scene();
+    QString requestError;
+
+    if (!m_sceneController.request(request, nowMs, &requestError)) {
+        m_lastError = requestError;
+
+        if (before == SceneId::CharacterSelect &&
+            request.kind == SceneRequestKind::StartGame) {
+            m_ui.setRequestError(requestError);
+        }
+
+        if (error) {
+            *error = requestError;
+        }
+
+        update();
+        return false;
+    }
+
+    m_lastError.clear();
+
+    const SceneId after = m_sceneController.scene();
+
+    if (after != before) {
+        synchronizeUiScene(before, nowMs);
+        m_input.releaseAll();
+    }
+
+    if (m_sceneController.quitRequested()) {
+        m_input.releaseAll();
         close();
     }
 
-    event->accept();
+    update();
+    return true;
 }
 
-void GameWindow::keyReleaseEvent(QKeyEvent* event) {
-    if (!event->isAutoRepeat()) {
-        input_.keyReleased(event->key());
+void GameWindow::advanceSimulation(qint64 nowMs) {
+    QString error;
+
+    const SceneId before = m_sceneController.scene();
+    const InputFrame frame = m_input.takeFrame();
+
+    const bool succeeded =
+        m_sceneController.step(frame, nowMs, &error);
+
+    if (!succeeded) {
+        m_lastError = error;
     }
 
-    event->accept();
+    const SceneId after = m_sceneController.scene();
+
+    if (after != before) {
+        synchronizeUiScene(before, nowMs);
+        m_input.releaseAll();
+    } else if (m_sceneController.quitRequested()) {
+        m_input.releaseAll();
+    } else if (succeeded) {
+        // Preserve the existing A-02 signal contract.
+        emit simulationInput(frame, nowMs);
+
+        const UiContext context = makeUiContext(nowMs);
+
+        m_ui.update(context);
+
+        const std::vector<SceneRequest> requests =
+            m_ui.handleInput(frame, context);
+
+        // UiController currently produces at most one request per frame.
+        if (!requests.empty()) {
+            QString requestError;
+
+            if (!requestScene(requests.front(), nowMs, &requestError)) {
+                m_lastError = requestError;
+            }
+        }
+    }
+
+    emit simulationStep(nowMs);
+
+    if (m_sceneController.quitRequested()) {
+        close();
+    }
 }
 
-void GameWindow::mouseMoveEvent(QMouseEvent* event) {
-    input_.mouseMoved(toLogicalPoint(event->position()));
-    event->accept();
+LogicalPoint GameWindow::logicalPoint(
+    const QPointF &windowPosition) const {
+
+    return m_viewport.toLogical(windowPosition);
 }
 
-void GameWindow::mousePressEvent(QMouseEvent* event) {
-    input_.mousePressed(
-        event->button(),
-        toLogicalPoint(event->position()));
+UiContext GameWindow::makeUiContext(qint64 nowMs) const {
+    UiContext context;
 
-    event->accept();
+    context.scene = m_sceneController.scene();
+    context.sceneEnteredAtMs = m_sceneController.sceneEnteredAtMs();
+    context.nowMs = nowMs;
+    context.volumes = m_volumes;
+
+    return context;
 }
 
-void GameWindow::mouseReleaseEvent(QMouseEvent* event) {
-    input_.mouseReleased(
-        event->button(),
-        toLogicalPoint(event->position()));
+void GameWindow::synchronizeUiScene(
+    SceneId previousScene,
+    qint64 /* nowMs */) {
 
-    event->accept();
+    m_ui.leave(previousScene);
+
+    m_ui.enter(
+        m_sceneController.scene(),
+        m_sceneController.sceneEnteredAtMs());
 }
 
-void GameWindow::focusOutEvent(QFocusEvent* event) {
-    input_.focusLost();
-    QWidget::focusOutEvent(event);
+void GameWindow::adjustVolume(
+    VolumeChannel channel,
+    int delta) {
+
+    int *value = channel == VolumeChannel::Background
+        ? &m_volumes.background
+        : &m_volumes.battle;
+
+    *value = std::clamp(*value + delta, 0, 10);
 }
 
 } // namespace QtPort

@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "app/scene_types.h"
 #include "audio/audio_types.h"
@@ -28,11 +28,18 @@ public:
 
     void enter(SceneId scene, qint64 nowMs);
     void leave(SceneId scene);
+
     std::vector<SceneRequest> update(const UiContext& context);
+
     std::vector<SceneRequest> handleInput(
         const InputFrame& input,
         const UiContext& context);
+
     void draw(QPainter& painter, const UiContext& context) const;
+
+    // Receives the result of a scene request from GameWindow.
+    void setRequestError(const QString& error);
+    void clearRequestError();
 
     CharacterId selectedCharacter() const { return m_selectedCharacter; }
     QString errorMessage() const { return m_errorMessage; }
@@ -43,7 +50,9 @@ public:
 
 private:
     MenuHit hitTest(SceneId scene, const QPointF& pointerLogical) const;
+
     std::optional<SceneRequest> activate(MenuHit hit, qint64 nowMs);
+
     void synchronizeVolumes(const VolumeSettings& contextVolumes);
     void adjustVolume(VolumeChannel channel, int delta);
     void ensureEntered(const UiContext& context);
@@ -51,9 +60,9 @@ private:
     MenuPainter m_painter;
     VolumeAdjuster m_volumeAdjuster;
 
+    // UI lifecycle tracking only. SceneController remains authoritative.
     SceneId m_activeScene = SceneId::Logo;
     bool m_hasEntered = false;
-    bool m_logoReturnRequested = false;
 
     CharacterId m_selectedCharacter = CharacterId::Moon;
     QString m_errorMessage;

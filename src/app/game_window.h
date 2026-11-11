@@ -1,6 +1,9 @@
-#pragma once
+﻿#pragma once
 
+#include "app/scene_controller.h"
+#include "audio/audio_types.h"
 #include "platform/input_state.h"
+#include "platform/viewport_transform.h"
 #include "render/asset_store.h"
 #include "ui/ui_controller.h"
 
@@ -9,67 +12,59 @@
 #include <QTimer>
 #include <QWidget>
 
-#include <vector>
-
 namespace QtPort {
 
 class GameWindow final : public QWidget {
     Q_OBJECT
 
-public:
-    explicit GameWindow(QWidget* parent = nullptr);
+  public:
+    explicit GameWindow(QWidget *parent = nullptr);
 
-    const InputState& inputState() const { return input_; }
-    bool hasLogo() const { return !logo_.isNull(); }
+    const InputState &inputState() const { return m_input; }
+    const SceneController &sceneController() const { return m_sceneController; }
+    const ViewportTransform &viewportTransform() const { return m_viewport; }
+    bool hasLogo() const { return !m_logo.isNull(); }
+    bool requestScene(const SceneRequest &request, qint64 nowMs, QString *error = nullptr);
 
-signals:
+  signals:
+    // One simulation step per signal, with a monotonic timestamp in ms.
     void simulationStep(qint64 nowMs);
+    // Delivered once per unchanged logical step. Consumers must not take the frame again.
+    void simulationInput(QtPort::InputFrame input, qint64 nowMs);
 
-    // 将开始游戏等请求交给外部场景集成层处理。
-    // GameWindow 不负责创建或修改 GameSession。
-    void sceneRequestRequested(QtPort::SceneRequest request);
+  protected:
+    void paintEvent(QPaintEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
+    void keyReleaseEvent(QKeyEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void focusOutEvent(QFocusEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+    void closeEvent(QCloseEvent *event) override;
 
-protected:
-    void paintEvent(QPaintEvent* event) override;
-
-    void keyPressEvent(QKeyEvent* event) override;
-    void keyReleaseEvent(QKeyEvent* event) override;
-
-    void mouseMoveEvent(QMouseEvent* event) override;
-    void mousePressEvent(QMouseEvent* event) override;
-    void mouseReleaseEvent(QMouseEvent* event) override;
-
-    void focusOutEvent(QFocusEvent* event) override;
-
-private:
-    LogicalPoint toLogicalPoint(const QPointF& widgetPosition) const;
-
+  private:
+    void advanceSimulation(qint64 nowMs);
+    LogicalPoint logicalPoint(const QPointF &windowPosition) const;
     UiContext makeUiContext(qint64 nowMs) const;
+    void synchronizeUiScene(SceneId previousScene, qint64 nowMs);
+    void adjustVolume(VolumeChannel channel, int delta);
 
-    void processInput(qint64 nowMs);
-    void processRequests(const std::vector<SceneRequest>& requests,
-                         qint64 nowMs);
+    InputState m_input;
+    SceneController m_sceneController;
+    ViewportTransform m_viewport;
 
-    void transitionTo(SceneId scene, qint64 nowMs);
+    // AssetStore must outlive UiController because MenuPainter references it.
+    AssetStore m_assets;
+    VolumeSettings m_volumes;
+    UiController m_ui;
 
-    InputState input_;
-
-    // AssetStore 必须先于 UiController 构造，并且晚于它析构。
-    AssetStore assets_;
-    UiController uiController_;
-
-    QImage logo_;
-    QString assetError_;
-
-    SceneId currentScene_ = SceneId::Logo;
-    qint64 sceneEnteredAtMs_ = 0;
-
-    bool startRequestEmitted_ = false;
-
-    QElapsedTimer elapsed_;
-    QTimer timer_;
-
-    qint64 nextStepMs_ = 30;
+    QImage m_logo;
+    QElapsedTimer m_elapsed;
+    QTimer m_timer;
+    qint64 m_nextStepMs = 30;
+    QString m_lastError;
+    QString m_uiLoadError;
 };
 
 } // namespace QtPort

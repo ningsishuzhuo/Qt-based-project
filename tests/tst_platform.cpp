@@ -18,23 +18,19 @@
 class PlatformTest final : public QObject {
     Q_OBJECT
 
-private slots:
+  private slots:
     void assetStoreLoadsImageAndCaches() {
         QtPort::AssetStore assets;
         QString error;
 
-        const QImage* first = assets.loadImage(
-            QStringLiteral("character/月神/月相.png"),
-            QtPort::Transparency::Alpha,
-            &error);
+        const QImage *first =
+            assets.loadImage(QStringLiteral("character/月神/月相.png"), QtPort::Transparency::Alpha, &error);
 
         QVERIFY2(first != nullptr, qPrintable(error));
         QVERIFY(!first->isNull());
 
-        const QImage* second = assets.loadImage(
-            QStringLiteral("character/月神/月相.png"),
-            QtPort::Transparency::Alpha,
-            &error);
+        const QImage *second =
+            assets.loadImage(QStringLiteral("character/月神/月相.png"), QtPort::Transparency::Alpha, &error);
 
         QVERIFY2(second != nullptr, qPrintable(error));
         QCOMPARE(first, second);
@@ -44,14 +40,10 @@ private slots:
         QtPort::AssetStore assets;
         QString error;
 
-        const QtPort::GifClip* clip = assets.loadGif(
-            QStringLiteral("state/破防.gif"),
-            &error);
+        const QtPort::GifClip *clip = assets.loadGif(QStringLiteral("state/破防.gif"), &error);
 
         QVERIFY2(clip != nullptr, qPrintable(error));
-        QVERIFY2(
-            clip->frames.size() > 1,
-            "The animated test GIF must contain more than one frame.");
+        QVERIFY2(clip->frames.size() > 1, "The animated test GIF must contain more than one frame.");
 
         QCOMPARE(clip->frames.size(), clip->delaysMs.size());
 
@@ -64,20 +56,11 @@ private slots:
 
         const qint64 start = 1000;
 
-        QCOMPARE(
-            &QtPort::frameAt(*clip, start, start),
-            &clip->frames.front());
+        QCOMPARE(&QtPort::frameAt(*clip, start, start), &clip->frames.front());
 
-        QCOMPARE(
-            &QtPort::frameAt(
-                *clip,
-                start + clip->delaysMs.front(),
-                start),
-            &clip->frames[1]);
+        QCOMPARE(&QtPort::frameAt(*clip, start + clip->delaysMs.front(), start), &clip->frames[1]);
 
-        QCOMPARE(
-            &QtPort::frameAt(*clip, start + totalDuration, start),
-            &clip->frames.front());
+        QCOMPARE(&QtPort::frameAt(*clip, start + totalDuration, start), &clip->frames.front());
     }
 
     void frameAtHandlesEmptyAndInvalidClips() {
@@ -86,9 +69,7 @@ private slots:
 
         QtPort::GifClip clip;
         clip.frames.push_back(QImage(2, 2, QImage::Format_ARGB32));
-        QVERIFY(
-            &QtPort::frameAt(clip, 1000, 0) ==
-            &clip.frames.front());
+        QVERIFY(&QtPort::frameAt(clip, 1000, 0) == &clip.frames.front());
     }
 
     void assetStoreAppliesTransparencyModes() {
@@ -97,39 +78,32 @@ private slots:
 
         // Create a deterministic PNG in the deployed assets directory so
         // the test exercises AssetStore through its public resource-path API.
-        QTemporaryDir temporaryDirectory(
-            QDir(root).filePath(QStringLiteral("b01-transparency-XXXXXX")));
+        QTemporaryDir temporaryDirectory(QDir(root).filePath(QStringLiteral("b01-transparency-XXXXXX")));
         QVERIFY(temporaryDirectory.isValid());
 
-        const QString imagePath =
-            QDir(temporaryDirectory.path()).filePath(
-                QStringLiteral("transparency-test.png"));
+        const QString imagePath = QDir(temporaryDirectory.path()).filePath(QStringLiteral("transparency-test.png"));
 
         QImage source(2, 1, QImage::Format_ARGB32);
         source.setPixelColor(0, 0, QColor(0, 0, 0, 255));
         source.setPixelColor(1, 0, QColor(40, 80, 120, 128));
         QVERIFY2(source.save(imagePath, "PNG"), "Could not create test PNG.");
 
-        const QString relativePath =
-            QDir(root).relativeFilePath(imagePath);
+        const QString relativePath = QDir(root).relativeFilePath(imagePath);
 
         QtPort::AssetStore assets;
         QString error;
 
-        const QImage* alpha = assets.loadImage(
-            relativePath, QtPort::Transparency::Alpha, &error);
+        const QImage *alpha = assets.loadImage(relativePath, QtPort::Transparency::Alpha, &error);
         QVERIFY2(alpha != nullptr, qPrintable(error));
         QCOMPARE(alpha->pixelColor(0, 0).alpha(), 255);
         QCOMPARE(alpha->pixelColor(1, 0).alpha(), 128);
 
-        const QImage* blackKey = assets.loadImage(
-            relativePath, QtPort::Transparency::BlackKey, &error);
+        const QImage *blackKey = assets.loadImage(relativePath, QtPort::Transparency::BlackKey, &error);
         QVERIFY2(blackKey != nullptr, qPrintable(error));
         QCOMPARE(blackKey->pixelColor(0, 0).alpha(), 0);
         QCOMPARE(blackKey->pixelColor(1, 0).alpha(), 128);
 
-        const QImage* opaque = assets.loadImage(
-            relativePath, QtPort::Transparency::Opaque, &error);
+        const QImage *opaque = assets.loadImage(relativePath, QtPort::Transparency::Opaque, &error);
         QVERIFY2(opaque != nullptr, qPrintable(error));
         QCOMPARE(opaque->pixelColor(0, 0).alpha(), 255);
         QCOMPARE(opaque->pixelColor(1, 0).alpha(), 255);
@@ -142,16 +116,13 @@ private slots:
         QtPort::AssetStore assets;
         QString error;
 
-        const int firstFontId = assets.loadFont(
-            QStringLiteral("Type.ttf"), &error);
+        const int firstFontId = assets.loadFont(QStringLiteral("Type.ttf"), &error);
         QVERIFY2(firstFontId >= 0, qPrintable(error));
 
-        const QStringList families =
-            QFontDatabase::applicationFontFamilies(firstFontId);
+        const QStringList families = QFontDatabase::applicationFontFamilies(firstFontId);
         QVERIFY2(!families.isEmpty(), "The loaded font has no family names.");
 
-        const int secondFontId = assets.loadFont(
-            QStringLiteral("Type.ttf"), &error);
+        const int secondFontId = assets.loadFont(QStringLiteral("Type.ttf"), &error);
         QVERIFY2(secondFontId >= 0, qPrintable(error));
         QCOMPARE(secondFontId, firstFontId);
     }
@@ -251,9 +222,7 @@ private slots:
 
         QVERIFY(maxX >= minX);
         QVERIFY(maxY >= minY);
-        QVERIFY2(
-            (maxY - minY) > (maxX - minX),
-            "A 90-degree rotation should produce a vertically oriented sprite.");
+        QVERIFY2((maxY - minY) > (maxX - minX), "A 90-degree rotation should produce a vertically oriented sprite.");
     }
 
     void resourcesLoadOutsideWorkingDirectory() {
@@ -262,11 +231,9 @@ private slots:
         QVERIFY(elsewhere.isValid());
 
         const bool changed = QDir::setCurrent(elsewhere.path());
-        QImageReader logo(
-            QtPort::ResourcePaths::file(QStringLiteral("logo/logo1.png")));
+        QImageReader logo(QtPort::ResourcePaths::file(QStringLiteral("logo/logo1.png")));
         const bool readable = !logo.read().isNull();
-        const bool unicodeAsset = QFileInfo::exists(
-            QtPort::ResourcePaths::file(QStringLiteral("music/大厅.mp3")));
+        const bool unicodeAsset = QFileInfo::exists(QtPort::ResourcePaths::file(QStringLiteral("music/大厅.mp3")));
         const bool restored = QDir::setCurrent(original);
 
         QVERIFY(changed);
@@ -284,9 +251,7 @@ private slots:
 
         const QImage frame = window.grab().toImage();
         QVERIFY(!frame.isNull());
-        QCOMPARE(
-            frame.size(),
-            QSize(800, 600) * window.devicePixelRatio());
+        QCOMPARE(frame.size(), QSize(800, 600) * window.devicePixelRatio());
 
         bool hasArtwork = false;
         const QColor background(32, 36, 48);
@@ -301,49 +266,93 @@ private slots:
         QVERIFY(hasArtwork);
 
         for (int i = 1; i < steps.count(); ++i) {
-            QVERIFY(
-                steps[i][0].toLongLong() >
-                steps[i - 1][0].toLongLong());
+            QVERIFY(steps[i][0].toLongLong() > steps[i - 1][0].toLongLong());
         }
     }
 
     void focusLossReleasesHeldInputs() {
         QtPort::GameWindow window;
         QTest::keyPress(&window, Qt::Key_W);
-        QTest::mousePress(
-            &window,
-            Qt::LeftButton,
-            Qt::NoModifier,
-            QPoint(20, 30));
+        QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, QPoint(20, 30));
 
         QVERIFY(window.inputState().isDown(Qt::Key_W));
-        QVERIFY(
-            window.inputState().heldMouseButtons.testFlag(Qt::LeftButton));
+        QVERIFY(window.inputState().heldMouseButtons.testFlag(Qt::LeftButton));
 
         QFocusEvent lostFocus(QEvent::FocusOut);
         QApplication::sendEvent(&window, &lostFocus);
 
         QVERIFY(!window.inputState().isDown(Qt::Key_W));
-        QCOMPARE(
-            window.inputState().heldMouseButtons,
-            Qt::MouseButtons(Qt::NoButton));
+        QCOMPARE(window.inputState().heldMouseButtons, Qt::MouseButtons(Qt::NoButton));
     }
 
     void autoRepeatDoesNotReleaseHeldKey() {
         QtPort::GameWindow window;
         QTest::keyPress(&window, Qt::Key_Space);
 
-        QKeyEvent repeatRelease(
-            QEvent::KeyRelease,
-            Qt::Key_Space,
-            Qt::NoModifier,
-            QString(),
-            true);
+        QKeyEvent repeatRelease(QEvent::KeyRelease, Qt::Key_Space, Qt::NoModifier, QString(), true);
         QApplication::sendEvent(&window, &repeatRelease);
 
         QVERIFY(window.inputState().isDown(Qt::Key_Space));
         QTest::keyRelease(&window, Qt::Key_Space);
         QVERIFY(!window.inputState().isDown(Qt::Key_Space));
+    }
+
+    void inputFrameReachesStepConsumer() {
+        QtPort::GameWindow window;
+        std::vector<QtPort::InputFrame> frames;
+        std::vector<qint64> times;
+        connect(&window, &QtPort::GameWindow::simulationInput, &window, [&](QtPort::InputFrame frame, qint64 nowMs) {
+            frames.push_back(std::move(frame));
+            times.push_back(nowMs);
+        });
+        window.show();
+        QTest::keyPress(&window, Qt::Key_W);
+        QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, QPoint(20, 30));
+        QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, QPoint(20, 30));
+        QTRY_VERIFY(!frames.empty());
+        QVERIFY(frames.front().heldActions.contains(QtPort::InputAction::MoveUp));
+        int presses = 0;
+        int releases = 0;
+        for (const auto &event : frames.front().events) {
+            if (event.action == QtPort::InputAction::Attack) {
+                presses += event.kind == QtPort::InputEventKind::Pressed;
+                releases += event.kind == QtPort::InputEventKind::Released;
+            }
+        }
+        QCOMPARE(presses, 1);
+        QCOMPARE(releases, 1);
+        QTRY_VERIFY(frames.size() >= 2);
+        QVERIFY(frames[1].heldActions.contains(QtPort::InputAction::MoveUp));
+        QVERIFY(frames[1].events.empty());
+        QVERIFY(times[1] > times[0]);
+    }
+
+    void requestsUseWindowControllerAndSceneChangesClearInput() {
+        QtPort::GameWindow window;
+        qint64 latestStep = 0;
+        connect(&window, &QtPort::GameWindow::simulationStep, &window, [&](qint64 nowMs) { latestStep = nowMs; });
+        window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(latestStep >= 1800, 4000);
+        QString error;
+        QTest::keyPress(&window, Qt::Key_W);
+        QVERIFY(window.requestScene({QtPort::SceneRequestKind::BackToMenu, std::nullopt}, latestStep, &error));
+        QCOMPARE(window.sceneController().scene(), QtPort::SceneId::MainMenu);
+        QVERIFY(!window.inputState().isDown(Qt::Key_W));
+        QVERIFY(window.requestScene({QtPort::SceneRequestKind::OpenSettings, std::nullopt}, latestStep, &error));
+        QCOMPARE(window.sceneController().scene(), QtPort::SceneId::Settings);
+
+        std::vector<QtPort::InputFrame> frames;
+        connect(&window, &QtPort::GameWindow::simulationInput, &window,
+                [&](QtPort::InputFrame frame, qint64) { frames.push_back(std::move(frame)); });
+        QTest::keyPress(&window, Qt::Key_W);
+        QVERIFY(!window.requestScene({QtPort::SceneRequestKind::OpenSettings, std::nullopt}, latestStep, &error));
+        QVERIFY(window.inputState().isDown(Qt::Key_W));
+        QTest::keyPress(&window, Qt::Key_Escape);
+        QTRY_COMPARE(window.sceneController().scene(), QtPort::SceneId::MainMenu);
+        QVERIFY(!window.inputState().isDown(Qt::Key_W));
+        QTRY_VERIFY(!frames.empty());
+        QVERIFY(!frames.back().heldActions.contains(QtPort::InputAction::MoveUp));
+        QVERIFY(frames.back().events.empty());
     }
 };
 
