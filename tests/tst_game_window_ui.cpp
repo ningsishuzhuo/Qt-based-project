@@ -101,6 +101,16 @@ private:
     }
 
 private slots:
+    void successfulRequestClearsPreviousError() {
+        GameWindow window;
+        QString error;
+        QVERIFY(!window.requestScene({SceneRequestKind::OpenSettings, std::nullopt}, 0, &error));
+        QVERIFY(!error.isEmpty());
+        QVERIFY(window.requestScene({SceneRequestKind::BackToMenu, std::nullopt}, 1800, &error));
+        QVERIFY(error.isEmpty());
+        QCOMPARE(window.sceneController().scene(), SceneId::MainMenu);
+    }
+
     void logoAutomaticallyEntersMainMenu() {
         GameWindow window;
 
