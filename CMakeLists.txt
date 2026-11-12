@@ -31,6 +31,8 @@ add_library(qt_port_core STATIC
     src/app/scene_controller.h
     src/app/scene_types.h
     src/audio/audio_types.h
+    src/audio/audio_service.h
+    src/audio/audio_service.cpp
     src/platform/input_state.cpp
     src/platform/input_state.h
     src/platform/resource_paths.cpp
@@ -47,7 +49,7 @@ add_library(qt_port_core STATIC
     src/ui/menu_painter.h
 )
 target_include_directories(qt_port_core PUBLIC src)
-target_link_libraries(qt_port_core PUBLIC Qt6::Widgets qt_port_game)
+target_link_libraries(qt_port_core PUBLIC Qt6::Widgets Qt6::Multimedia qt_port_game)
 
 add_executable(final_project_qt src/main.cpp)
 target_link_libraries(final_project_qt PRIVATE qt_port_core Qt6::Multimedia)
@@ -112,6 +114,11 @@ if(BUILD_TESTING)
     add_test(NAME qt_port_level_controller COMMAND qt_port_level_tests)
     set_tests_properties(qt_port_level_controller PROPERTIES TIMEOUT 30)
 
+    # C-02 audio service tests.
+    add_executable(qt_port_audio_tests tests/tst_audio_service.cpp)
+    target_link_libraries(qt_port_audio_tests PRIVATE qt_port_core Qt6::Test)
+    add_test(NAME qt_port_audio_service COMMAND qt_port_audio_tests)
+    set_tests_properties(qt_port_audio_service PROPERTIES TIMEOUT 30)
     add_executable(qt_port_game_tests tests/tst_game_session.cpp)
     target_link_libraries(qt_port_game_tests PRIVATE qt_port_game Qt6::Test)
 
