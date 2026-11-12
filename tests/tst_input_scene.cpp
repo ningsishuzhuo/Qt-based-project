@@ -1,4 +1,4 @@
-#include "app/scene_controller.h"
+﻿#include "app/scene_controller.h"
 #include "platform/input_state.h"
 #include "platform/viewport_transform.h"
 
@@ -10,7 +10,14 @@ namespace QtPort {
 // D-02 is not available yet. Place the controller in Playing so that the
 // production result transition can be exercised without inventing a game.
 struct SceneControllerTestAccess {
-    static void playing(SceneController &controller) { controller.m_scene = SceneId::Playing; }
+    static void playing(SceneController &controller) {
+        controller.m_scene = SceneId::Playing;
+    }
+
+    static void logoEnteredAt(SceneController &controller, qint64 nowMs) {
+        controller.m_scene = SceneId::Logo;
+        controller.m_sceneEnteredAtMs = nowMs;
+    }
 };
 } // namespace QtPort
 
@@ -100,6 +107,33 @@ class InputAndSceneTest final : public QObject {
         QVERIFY(!scenes.request({QtPort::SceneRequestKind::StartGame, QtPort::CharacterId::Moon}, 1860, &error));
         QVERIFY(error.contains(QStringLiteral("A-04")));
         QCOMPARE(scenes.scene(), QtPort::SceneId::CharacterSelect);
+    }
+
+    void logoEscapeDelayUsesSceneEntryTime() {
+        using namespace QtPort;
+
+        SceneController scenes;
+        SceneControllerTestAccess::logoEnteredAt(scenes, 5000);
+
+        QString error;
+        InputFrame escape;
+        escape.events.push_back({
+            1,
+            InputEventKind::Pressed,
+            InputAction::Back,
+            true,
+            {},
+            true
+        });
+
+        QVERIFY(scenes.step(escape, 5100, &error));
+        QVERIFY(!scenes.quitRequested());
+
+        QVERIFY(scenes.step({}, 6799, &error));
+        QVERIFY(!scenes.quitRequested());
+
+        QVERIFY(scenes.step({}, 6800, &error));
+        QVERIFY(scenes.quitRequested());
     }
 
     void sceneStepAppliesEscAndF4Priority() {

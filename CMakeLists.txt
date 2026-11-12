@@ -1,5 +1,4 @@
-
-cmake_minimum_required(VERSION 3.21)
+﻿cmake_minimum_required(VERSION 3.21)
 project(FinalProjectQt VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -21,6 +20,7 @@ add_library(qt_port_game STATIC
     src/game/level/level_controller.cpp
     src/game/level/level_controller.h
 )
+
 target_include_directories(qt_port_game PUBLIC src)
 target_link_libraries(qt_port_game PUBLIC Qt6::Core)
 
@@ -45,9 +45,12 @@ add_library(qt_port_core STATIC
     src/render/sprite_draw.cpp
     src/render/sprite_draw.h
 
+    src/ui/ui_controller.cpp
+    src/ui/ui_controller.h
     src/ui/menu_painter.cpp
     src/ui/menu_painter.h
 )
+
 target_include_directories(qt_port_core PUBLIC src)
 target_link_libraries(qt_port_core PUBLIC Qt6::Widgets Qt6::Multimedia qt_port_game)
 
@@ -74,13 +77,14 @@ endfunction()
 deploy_assets(final_project_qt)
 
 include(CTest)
+
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
 
+    # A-01 / platform tests.
     add_executable(qt_port_tests tests/tst_platform.cpp)
     target_link_libraries(qt_port_tests PRIVATE qt_port_core Qt6::Test)
 
-    # Keep this target's post-build asset copy separate from the app's copy when both build in parallel.
     set_target_properties(qt_port_tests PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/platform_tests"
     )
@@ -93,13 +97,14 @@ if(BUILD_TESTING)
         TIMEOUT 30
     )
 
+    # A-02 input and scene controller tests.
     add_executable(qt_port_input_scene_tests tests/tst_input_scene.cpp)
     target_link_libraries(qt_port_input_scene_tests PRIVATE qt_port_core Qt6::Test)
 
     add_test(NAME qt_port_input_scene COMMAND qt_port_input_scene_tests)
     set_tests_properties(qt_port_input_scene PROPERTIES TIMEOUT 30)
 
-    # C-01 menu hit-testing tests.
+    # C-01 menu painter hit-testing tests.
     add_executable(qt_port_menu_tests tests/tst_menu_painter.cpp)
     target_link_libraries(qt_port_menu_tests PRIVATE qt_port_core Qt6::Test)
 
@@ -109,8 +114,43 @@ if(BUILD_TESTING)
         TIMEOUT 30
     )
 
+    # C-01 UI controller interaction tests.
+    add_executable(qt_port_ui_tests tests/tst_ui_controller.cpp)
+    target_link_libraries(qt_port_ui_tests PRIVATE qt_port_core Qt6::Test)
+
+    add_test(NAME qt_port_ui_controller COMMAND qt_port_ui_tests)
+    set_tests_properties(qt_port_ui_controller PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        TIMEOUT 30
+    )
+
+    # C-01 GameWindow integration tests.
+    add_executable(qt_port_game_window_ui_tests
+        tests/tst_game_window_ui.cpp
+    )
+    target_link_libraries(qt_port_game_window_ui_tests
+        PRIVATE qt_port_core Qt6::Test
+    )
+
+    set_target_properties(qt_port_game_window_ui_tests PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/window_ui_tests"
+    )
+
+    deploy_assets(qt_port_game_window_ui_tests)
+
+    add_test(
+        NAME qt_port_game_window_ui
+        COMMAND qt_port_game_window_ui_tests
+    )
+    set_tests_properties(qt_port_game_window_ui PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        TIMEOUT 30
+    )
+
+    # B-01 level controller tests.
     add_executable(qt_port_level_tests tests/tst_level_controller.cpp)
     target_link_libraries(qt_port_level_tests PRIVATE qt_port_game Qt6::Test)
+
     add_test(NAME qt_port_level_controller COMMAND qt_port_level_tests)
     set_tests_properties(qt_port_level_controller PROPERTIES TIMEOUT 30)
 
@@ -128,20 +168,20 @@ if(BUILD_TESTING)
     add_test(NAME qt_port_audio_service COMMAND qt_port_audio_tests)
     set_tests_properties(qt_port_audio_service PROPERTIES TIMEOUT 30)
 
+    # D-02 game session tests.
     add_executable(qt_port_game_tests tests/tst_game_session.cpp)
     target_link_libraries(qt_port_game_tests PRIVATE qt_port_game Qt6::Test)
 
     add_test(NAME qt_port_game_session COMMAND qt_port_game_tests)
     set_tests_properties(qt_port_game_session PROPERTIES TIMEOUT 30)
+
 endif()
 
-
-# --- B-02 Game Renderer ---
+# B-02 Game Renderer.
 target_sources(qt_port_core PRIVATE
     src/render/game_renderer.h
     src/render/game_renderer.cpp
 )
-
 
 # B-02: offscreen render-only regression tests.
 if(BUILD_TESTING)

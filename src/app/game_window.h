@@ -1,8 +1,11 @@
-#pragma once
+﻿#pragma once
 
 #include "app/scene_controller.h"
+#include "audio/audio_types.h"
 #include "platform/input_state.h"
 #include "platform/viewport_transform.h"
+#include "render/asset_store.h"
+#include "ui/ui_controller.h"
 
 #include <QElapsedTimer>
 #include <QImage>
@@ -43,15 +46,25 @@ class GameWindow final : public QWidget {
   private:
     void advanceSimulation(qint64 nowMs);
     LogicalPoint logicalPoint(const QPointF &windowPosition) const;
+    UiContext makeUiContext(qint64 nowMs) const;
+    void synchronizeUiScene(SceneId previousScene, qint64 nowMs);
+    void adjustVolume(VolumeChannel channel, int delta);
 
     InputState m_input;
     SceneController m_sceneController;
     ViewportTransform m_viewport;
+
+    // AssetStore must outlive UiController because MenuPainter references it.
+    AssetStore m_assets;
+    VolumeSettings m_volumes;
+    UiController m_ui;
+
     QImage m_logo;
     QElapsedTimer m_elapsed;
     QTimer m_timer;
     qint64 m_nextStepMs = 30;
     QString m_lastError;
+    QString m_uiLoadError;
 };
 
 } // namespace QtPort
