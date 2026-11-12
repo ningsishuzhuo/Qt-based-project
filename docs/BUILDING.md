@@ -52,3 +52,5 @@ Debug 构建使用带 `d` 后缀的 Qt Debug DLL，不能与 Release 运行库�
 构建时自动把 `assets` 复制到程序旁边。程序从自身目录读取资源，不依赖启动终端的工作目录。当前窗口显示原版 Logo，可用 Esc/F4 退出。
 
 原素材校验：`python tools/verify_assets.py`（Linux 可用 `python3`）。自动构建记录见仓库 Actions，检查范围是当前骨架，尚不覆盖完整游戏。
+
+A-04 最小联调通过 `final_project_qt --minimal` 启动，依次进入菜单、选择 Moon、进入冰原并击败矿工，按 Esc 返回；不带参数的正式关卡尚不可开始。

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "app/scene_controller.h"
 #include "audio/audio_types.h"
@@ -18,7 +18,7 @@ class GameWindow final : public QWidget {
     Q_OBJECT
 
   public:
-    explicit GameWindow(QWidget *parent = nullptr);
+    explicit GameWindow(QWidget *parent = nullptr, LevelId launchLevel = LevelId::Icefield);
 
     const InputState &inputState() const { return m_input; }
     const SceneController &sceneController() const { return m_sceneController; }
@@ -44,6 +44,7 @@ class GameWindow final : public QWidget {
     void closeEvent(QCloseEvent *event) override;
 
   private:
+    friend struct GameWindowTestAccess;
     void advanceSimulation(qint64 nowMs);
     LogicalPoint logicalPoint(const QPointF &windowPosition) const;
     UiContext makeUiContext(qint64 nowMs) const;
@@ -51,11 +52,11 @@ class GameWindow final : public QWidget {
     void adjustVolume(VolumeChannel channel, int delta);
 
     InputState m_input;
-    SceneController m_sceneController;
     ViewportTransform m_viewport;
 
     // AssetStore must outlive UiController because MenuPainter references it.
     AssetStore m_assets;
+    SceneController m_sceneController;
     VolumeSettings m_volumes;
     UiController m_ui;
 

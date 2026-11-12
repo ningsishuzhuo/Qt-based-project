@@ -198,14 +198,14 @@ void UiController::draw(
             painter.save();
 
             QFont font = painter.font();
-            font.setPointSize(16);
+            font.setPointSize(12);
             font.setBold(true);
 
             painter.setFont(font);
             painter.setPen(QColor(255, 80, 80));
 
             painter.drawText(
-                QRectF(40.0, 535.0, 720.0, 40.0),
+                QRectF(20.0, 20.0, 760.0, 30.0),
                 Qt::AlignCenter,
                 m_errorMessage);
 

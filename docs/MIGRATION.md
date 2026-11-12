@@ -47,7 +47,7 @@ A-02 通过直接调用请求接口及现有窗口输入检查场景基础规则
 
 GameState 指针、其成员引用与容器迭代器有效至 GameSession 下一次可写调用，包括 initialize、updateActors、applyStage、updateCombat、end。A/B/C 在当前同步调用内读取，下一步重新查询。绘图发生在完整逻辑步结束后。
 
-SceneController 独占持有一个跨局 AssetStore，当前及候选 GameRenderer、UiController 均借用该实例。退出时停止调度及音频，销毁 UI、当前与候选绘图器，结束并销毁游戏及关卡对象，再执行 AssetStore::clear 并销毁 AssetStore，最后销毁窗口。UiController 在 AudioService 销毁前释放。
+GameWindow 持有一个跨局 AssetStore，SceneController 中的当前及候选 GameRenderer、UiController 均借用该实例。退出时停止调度及音频，销毁 UI、当前与候选绘图器，结束并销毁游戏及关卡对象，再执行 AssetStore::clear 并销毁 AssetStore，最后销毁窗口。UiController 在 AudioService 销毁前释放。
 
 QPainter 为 paintEvent 期间借用。AssetStore 返回的资源指针有效至 clear 或析构，clear 前先销毁借用方。资源缓存使用稳定存储，增加其他资源不使已返回指针失效。error 参数统一为调用期间借用的可空 QString 指针，成功清空，失败填写具体原因。
 
@@ -305,7 +305,10 @@ struct UiContext {
     GameResult result;
     VolumeSettings volumes;
 };
-explicit SceneController(LevelId launchLevelId = LevelId::Icefield);
+explicit SceneController(LevelId launchLevelId = LevelId::Icefield, AssetStore* assets = nullptr);
+const GameState* SceneController::gameState() const;
+const GameRenderer* SceneController::renderer() const;
+GameResult SceneController::result() const;
 SceneId SceneController::scene() const;
 bool SceneController::request(const SceneRequest& request, qint64 nowMs, QString* error);
 bool SceneController::step(InputFrame input, qint64 nowMs, QString* error);
@@ -328,7 +331,7 @@ MainMenu 可打开选角或设置，CharacterSelect/Settings/Playing 可返回 M
 
 step 成功返回 true 并清空 error。请求失败时销毁候选对象、保留旧局和场景，返回 false 并填写具体原因。当前游戏更新或关卡推进失败时立即停止后续阶段，执行 game.end、renderer.reset、输入 releaseAll 和页面切回 MainMenu，刷新上下文后返回 false。窗口接收错误，在清理完成后展示一次非阻塞错误消息。同一步只报告首个错误。
 
-step 是一个逻辑步的唯一组装入口，输入按值接收。先处理结果返回与快捷键，在场景未变时调用 C 的 handleInput/update 各最多一次并按返回顺序处理请求，随后完成本局逻辑、结果提交、绘图上下文刷新与音乐通知。每步最多接受一次请求或快捷键引起的场景转换，转换后丢弃该帧剩余事件及持续快照。进入 Playing 的首步使用空 InputFrame，避免选角点击触发普攻。战斗产生结果时立即提交 Result 并执行 leave/enter，刷新上下文。重复开始请求在场景转换后拒绝。
+GameWindow::advanceSimulation 是一个逻辑步的窗口组装入口，输入仅取帧一次。它先调用 SceneController::step 处理快捷键及战斗更新，场景未变时调用 C 的 update/handleInput 各最多一次并处理请求。战斗由 step 按约定顺序更新并提交结果，音频通知由 A-05 接入。每步最多接受一次请求或快捷键引起的场景转换，转换后丢弃该帧剩余事件及持续快照。进入 Playing 的首步使用空 InputFrame，避免选角点击触发普攻。战斗产生结果时立即提交 Result 并执行 leave/enter，刷新上下文。重复开始请求在场景转换后拒绝。
 
 | 场景与条件 | 物理按键优先级 |
 | --- | --- |
