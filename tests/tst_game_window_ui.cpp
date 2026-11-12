@@ -1,0 +1,494 @@
+﻿
+#include "app/game_window.h"
+
+#include <QElapsedTimer>
+#include <QSignalSpy>
+#include <QtTest>
+
+#include <optional>
+
+using namespace QtPort;
+
+class GameWindowUiTest final : public QObject {
+    Q_OBJECT
+
+private:
+    static qint64 waitForStep(GameWindow &window, qint64 minimumMs) {
+        QSignalSpy stepSpy(&window, &GameWindow::simulationStep);
+        if (!stepSpy.isValid()) {
+            return -1;
+        }
+
+        QElapsedTimer timeout;
+        timeout.start();
+
+        while (timeout.elapsed() < 3000) {
+            QCoreApplication::processEvents();
+
+            if (!stepSpy.isEmpty()) {
+                const qint64 nowMs =
+                    stepSpy.last().at(0).toLongLong();
+
+                if (nowMs >= minimumMs) {
+                    return nowMs;
+                }
+            }
+
+            QTest::qWait(5);
+        }
+
+        return -1;
+    }
+
+    static bool enterMainMenu(
+        GameWindow &window,
+        QString *error = nullptr) {
+
+        window.show();
+        window.setFocus();
+
+        QElapsedTimer timeout;
+        timeout.start();
+
+        while (timeout.elapsed() < 3000) {
+            QCoreApplication::processEvents();
+
+            if (window.sceneController().scene() == SceneId::MainMenu) {
+                return true;
+            }
+
+            QTest::qWait(5);
+        }
+
+        if (error) {
+            *error = QStringLiteral(
+                "Timed out waiting for automatic Logo-to-MainMenu transition."
+            );
+        }
+
+        return false;
+    }
+
+    static qint64 nextRequestTime(GameWindow &window) {
+        const qint64 stepTime = waitForStep(window, 0);
+        return stepTime < 0 ? -1 : stepTime + 1;
+    }
+
+    static void clickLogical(
+        GameWindow &window,
+        const QPointF &logicalPosition) {
+
+        const QPoint windowPosition =
+            window.viewportTransform()
+                .logicalToWindow()
+                .map(logicalPosition)
+                .toPoint();
+
+        QTest::mouseClick(
+            &window,
+            Qt::LeftButton,
+            Qt::NoModifier,
+            windowPosition
+        );
+    }
+
+    static bool clickAndWait(
+        GameWindow &window,
+        const QPointF &logicalPosition) {
+
+        clickLogical(window, logicalPosition);
+        return waitForStep(window, 0) >= 0;
+    }
+
+private slots:
+    void successfulRequestClearsPreviousError() {
+        GameWindow window;
+        QString error;
+        QVERIFY(!window.requestScene({SceneRequestKind::OpenSettings, std::nullopt}, 0, &error));
+        QVERIFY(!error.isEmpty());
+        QVERIFY(window.requestScene({SceneRequestKind::BackToMenu, std::nullopt}, 1800, &error));
+        QVERIFY(error.isEmpty());
+        QCOMPARE(window.sceneController().scene(), SceneId::MainMenu);
+    }
+
+    void logoAutomaticallyEntersMainMenu() {
+        GameWindow window;
+
+        window.show();
+        window.setFocus();
+
+        QVERIFY(
+            waitForStep(window, 1800) >= 1800
+        );
+
+        QCOMPARE(
+            window.sceneController().scene(),
+            SceneId::MainMenu
+        );
+    }
+
+    void mainMenuMouseClickOpensCharacterSelect() {
+        GameWindow window;
+
+        QString error;
+        QVERIFY2(
+            enterMainMenu(window, &error),
+            qPrintable(error)
+        );
+
+        const QPointF buttonCenter =
+            MenuPainter::mainMenuButtonRect(0).center();
+
+        QVERIFY(clickAndWait(window, buttonCenter));
+
+        QCOMPARE(
+            window.sceneController().scene(),
+            SceneId::CharacterSelect
+        );
+    }
+
+    void sceneSwitchFrameDoesNotEmitSimulationInput() {
+        GameWindow window;
+
+        QString error;
+        QVERIFY2(
+            enterMainMenu(window, &error),
+            qPrintable(error)
+        );
+
+        QSignalSpy inputSpy(
+            &window,
+            &GameWindow::simulationInput
+        );
+        QVERIFY(inputSpy.isValid());
+
+        qint64 switchStepTime = -1;
+
+        connect(
+            &window,
+            &GameWindow::simulationStep,
+            &window,
+            [&window, &switchStepTime](qint64 nowMs) {
+                if (switchStepTime < 0 &&
+                    window.sceneController().scene() ==
+                        SceneId::CharacterSelect) {
+                    switchStepTime = nowMs;
+                }
+            }
+        );
+
+        const QPointF buttonCenter =
+            MenuPainter::mainMenuButtonRect(0).center();
+
+        clickLogical(window, buttonCenter);
+
+        QVERIFY(waitForStep(window, 0) >= 0);
+
+        QCOMPARE(
+            window.sceneController().scene(),
+            SceneId::CharacterSelect
+        );
+
+        QVERIFY(switchStepTime >= 0);
+
+        for (const QList<QVariant> &arguments : inputSpy) {
+            QCOMPARE(arguments.size(), 2);
+
+            const qint64 inputTime =
+                arguments.at(1).toLongLong();
+
+            QVERIFY2(
+                inputTime != switchStepTime,
+                "simulationInput must not be emitted on the scene-switch frame."
+            );
+        }
+    }
+
+    void characterConfirmMouseClickFailsAndCanRetry() {
+        GameWindow window;
+
+        QString error;
+        QVERIFY2(
+            enterMainMenu(window, &error),
+            qPrintable(error)
+        );
+
+        QVERIFY(clickAndWait(
+            window,
+            MenuPainter::mainMenuButtonRect(0).center()
+        ));
+
+        QCOMPARE(
+            window.sceneController().scene(),
+            SceneId::CharacterSelect
+        );
+
+        const QPointF confirmCenter =
+            MenuPainter::characterActionRect(2).center();
+
+        // A-04 is not integrated yet, so StartGame is expected to fail.
+        QVERIFY(clickAndWait(window, confirmCenter));
+
+        QCOMPARE(
+            window.sceneController().scene(),
+            SceneId::CharacterSelect
+        );
+
+        // The failed request must not disable the confirm button.
+        QVERIFY(clickAndWait(window, confirmCenter));
+
+        QCOMPARE(
+            window.sceneController().scene(),
+            SceneId::CharacterSelect
+        );
+    }
+
+    void logoEscapeWaitsUntilLogoDurationThenCloses() {
+        GameWindow window;
+
+        window.show();
+        window.setFocus();
+
+        // Press Escape before the Logo lifecycle reaches 1800 ms.
+        const qint64 logoTime = waitForStep(window, 100);
+        QVERIFY(logoTime >= 0);
+        QVERIFY(logoTime < 1800);
+        QVERIFY(window.isVisible());
+
+        QTest::keyClick(&window, Qt::Key_Escape);
+
+        // Verify the next simulation step is still before the quit deadline.
+        const qint64 afterEscapeTime = waitForStep(window, logoTime + 1);
+        QVERIFY(afterEscapeTime >= 0);
+        QVERIFY(afterEscapeTime < 1800);
+
+        QCOMPARE(window.sceneController().scene(), SceneId::Logo);
+        QVERIFY(window.isVisible());
+
+        // The A-02 contract requests quit after the Logo duration.
+        QTRY_VERIFY_WITH_TIMEOUT(!window.isVisible(), 2500);
+    }
+
+    void characterSelectEscapeReturnsToMainMenu() {
+        GameWindow window;
+
+        QString error;
+        QVERIFY2(
+            enterMainMenu(window, &error),
+            qPrintable(error)
+        );
+
+        const qint64 requestTime = nextRequestTime(window);
+        QVERIFY(requestTime >= 0);
+
+        QVERIFY2(
+            window.requestScene(
+                {SceneRequestKind::OpenCharacterSelect, std::nullopt},
+                requestTime,
+                &error
+            ),
+            qPrintable(error)
+        );
+
+        QCOMPARE(
+            window.sceneController().scene(),
+            SceneId::CharacterSelect
+        );
+
+        QVERIFY(waitForStep(window, requestTime) >= requestTime);
+
+        window.setFocus();
+        QTest::keyClick(&window, Qt::Key_Escape);
+
+        QTRY_COMPARE_WITH_TIMEOUT(
+            window.sceneController().scene(),
+            SceneId::MainMenu,
+            1000
+        );
+    }
+
+    void settingsEscapeReturnsToMainMenu() {
+        GameWindow window;
+
+        QString error;
+        QVERIFY2(
+            enterMainMenu(window, &error),
+            qPrintable(error)
+        );
+
+        const qint64 requestTime = nextRequestTime(window);
+        QVERIFY(requestTime >= 0);
+
+        QVERIFY2(
+            window.requestScene(
+                {SceneRequestKind::OpenSettings, std::nullopt},
+                requestTime,
+                &error
+            ),
+            qPrintable(error)
+        );
+
+        QCOMPARE(
+            window.sceneController().scene(),
+            SceneId::Settings
+        );
+
+        QVERIFY(waitForStep(window, requestTime) >= requestTime);
+
+        window.setFocus();
+        QTest::keyClick(&window, Qt::Key_Escape);
+
+        QTRY_COMPARE_WITH_TIMEOUT(
+            window.sceneController().scene(),
+            SceneId::MainMenu,
+            1000
+        );
+    }
+
+    void failedStartRequestKeepsCharacterSelectAndAllowsRetry() {
+        GameWindow window;
+
+        QString error;
+        QVERIFY2(
+            enterMainMenu(window, &error),
+            qPrintable(error)
+        );
+
+        const qint64 openTime = nextRequestTime(window);
+        QVERIFY(openTime >= 0);
+
+        QVERIFY2(
+            window.requestScene(
+                {SceneRequestKind::OpenCharacterSelect, std::nullopt},
+                openTime,
+                &error
+            ),
+            qPrintable(error)
+        );
+
+        QCOMPARE(
+            window.sceneController().scene(),
+            SceneId::CharacterSelect
+        );
+
+        QVERIFY(waitForStep(window, openTime) >= openTime);
+
+        QString firstError;
+        const qint64 firstRequestTime = nextRequestTime(window);
+        QVERIFY(firstRequestTime >= 0);
+
+        QVERIFY(!window.requestScene(
+            {SceneRequestKind::StartGame, CharacterId::Moon},
+            firstRequestTime,
+            &firstError
+        ));
+
+        QVERIFY(!firstError.isEmpty());
+        QVERIFY(firstError.contains(QStringLiteral("A-04")));
+
+        QCOMPARE(
+            window.sceneController().scene(),
+            SceneId::CharacterSelect
+        );
+
+        const qint64 retryRequestTime = nextRequestTime(window);
+        QVERIFY(retryRequestTime >= 0);
+
+        QString retryError;
+        QVERIFY(!window.requestScene(
+            {SceneRequestKind::StartGame, CharacterId::Sun},
+            retryRequestTime,
+            &retryError
+        ));
+
+        QVERIFY(!retryError.isEmpty());
+
+        QCOMPARE(
+            window.sceneController().scene(),
+            SceneId::CharacterSelect
+        );
+    }
+
+    void transformedCenterClickWorksAt1920x1080() {
+        GameWindow window;
+
+        QString error;
+        QVERIFY2(
+            enterMainMenu(window, &error),
+            qPrintable(error)
+        );
+
+        window.resize(1920, 1080);
+        window.show();
+        QCoreApplication::processEvents();
+
+        QCOMPARE(
+            window.sceneController().scene(),
+            SceneId::MainMenu
+        );
+
+        const QPointF logicalButtonCenter =
+            MenuPainter::mainMenuButtonRect(0).center();
+
+        const QPoint windowButtonCenter =
+            window.viewportTransform()
+                .logicalToWindow()
+                .map(logicalButtonCenter)
+                .toPoint();
+
+        // The click is generated in window coordinates after applying
+        // the actual viewport transform.
+        QTest::mouseClick(
+            &window,
+            Qt::LeftButton,
+            Qt::NoModifier,
+            windowButtonCenter
+        );
+
+        QVERIFY(waitForStep(window, 0) >= 0);
+
+        QCOMPARE(
+            window.sceneController().scene(),
+            SceneId::CharacterSelect
+        );
+    }
+
+    void letterboxMarginClickDoesNotTriggerMenuAction() {
+        GameWindow window;
+
+        QString error;
+        QVERIFY2(
+            enterMainMenu(window, &error),
+            qPrintable(error)
+        );
+
+        window.resize(1920, 1080);
+        window.show();
+        QCoreApplication::processEvents();
+
+        QCOMPARE(
+            window.sceneController().scene(),
+            SceneId::MainMenu
+        );
+
+        // At 1920x1080, the 800x600 logical canvas is letterboxed.
+        // x = 10 is inside the left margin.
+        QTest::mouseClick(
+            &window,
+            Qt::LeftButton,
+            Qt::NoModifier,
+            QPoint(10, 540)
+        );
+
+        QVERIFY(waitForStep(window, 0) >= 0);
+
+        QCOMPARE(
+            window.sceneController().scene(),
+            SceneId::MainMenu
+        );
+    }
+};
+
+QTEST_MAIN(GameWindowUiTest)
+
+#include "tst_game_window_ui.moc"
