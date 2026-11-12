@@ -90,6 +90,23 @@ private slots:
         QCOMPARE(volumes.battle, 10);
     }
 
+    void originalMusicTrackRequestsAreAccepted() {
+        QtPort::AudioService audio;
+
+        const QtPort::MusicTrack tracks[] = {
+            QtPort::MusicTrack::MainMenu,
+            QtPort::MusicTrack::CharacterSelect,
+            QtPort::MusicTrack::NormalBattle,
+            QtPort::MusicTrack::BossBattle
+        };
+
+        for (const QtPort::MusicTrack track : tracks) {
+            QString error;
+            QVERIFY2(audio.play(track, &error), qPrintable(error));
+            audio.stop();
+        }
+    }
+
     void playNoneStopsPlayback() {
         QtPort::AudioService audio;
 

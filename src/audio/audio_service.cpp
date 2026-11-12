@@ -1,4 +1,4 @@
-﻿#include "audio/audio_service.h"
+#include "audio/audio_service.h"
 
 #include "platform/resource_paths.h"
 
@@ -162,6 +162,7 @@ bool AudioService::play(MusicTrack track, QString *error) {
             << QStringLiteral("Audio resource does not exist: %1")
                    .arg(absolutePath);
 
+        stop();
         return false;
     }
 

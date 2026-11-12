@@ -117,6 +117,7 @@ if(BUILD_TESTING)
     # C-02 audio service tests.
     add_executable(qt_port_audio_tests tests/tst_audio_service.cpp)
     target_link_libraries(qt_port_audio_tests PRIVATE qt_port_core Qt6::Test)
+    deploy_assets(qt_port_audio_tests)
     add_test(NAME qt_port_audio_service COMMAND qt_port_audio_tests)
     set_tests_properties(qt_port_audio_service PROPERTIES TIMEOUT 30)
     add_executable(qt_port_game_tests tests/tst_game_session.cpp)
