@@ -187,11 +187,12 @@ bool GameWindow::requestScene(
     QString requestError;
 
     if (!m_sceneController.request(request, nowMs, &requestError)) {
-        m_lastError = requestError;
-
         if (before == SceneId::CharacterSelect &&
             request.kind == SceneRequestKind::StartGame) {
+            m_lastError.clear();
             m_ui.setRequestError(requestError);
+        } else {
+            m_lastError = requestError;
         }
 
         if (error) {
@@ -253,11 +254,7 @@ void GameWindow::advanceSimulation(qint64 nowMs) {
 
         // UiController currently produces at most one request per frame.
         if (!requests.empty()) {
-            QString requestError;
-
-            if (!requestScene(requests.front(), nowMs, &requestError)) {
-                m_lastError = requestError;
-            }
+            requestScene(requests.front(), nowMs);
         }
     }
 
