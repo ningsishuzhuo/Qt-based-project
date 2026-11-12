@@ -1,4 +1,7 @@
 #include "scene_controller.h"
+#include "game/game_session.h"
+#include "game/level/level_controller.h"
+#include "render/game_renderer.h"
 
 namespace QtPort {
 namespace {
@@ -17,8 +20,41 @@ bool hasUnexpectedCharacter(const SceneRequest &request) {
 
 } // namespace
 
-SceneController::SceneController(LevelId launchLevelId)
-    : m_launchLevelId(isSupportedLevel(launchLevelId) ? launchLevelId : LevelId::Icefield) {}
+SceneController::SceneController(LevelId launchLevelId, AssetStore *assets)
+    : m_assets(assets), m_launchLevelId(isSupportedLevel(launchLevelId) ? launchLevelId : LevelId::Icefield) {}
+
+SceneController::~SceneController() = default;
+
+const GameState *SceneController::gameState() const {
+    return m_game ? m_game->state() : nullptr;
+}
+
+bool SceneController::startGame(CharacterId character, qint64 nowMs, QString *error) {
+    if (!m_assets) {
+        if (error) *error = QStringLiteral("A-04 integration requires an AssetStore.");
+        return false;
+    }
+    if (m_launchLevelId != LevelId::IcefieldMinimal || character != CharacterId::Moon) {
+        if (error) *error = QStringLiteral("Only Moon with --minimal is currently available.");
+        return false;
+    }
+    auto level = std::make_unique<LevelController>();
+    auto game = std::make_unique<GameSession>();
+    auto renderer = std::make_unique<GameRenderer>(*m_assets);
+    const auto *definition = level->definition(m_launchLevelId);
+    SessionOptions options;
+    options.character = character;
+    if (!definition || !renderer->prepare(character, *definition, error) ||
+        !game->initialize(options, *definition, nowMs, error)) return false;
+    level->reset(options.randomSeed);
+    if (!level->start(*game, nowMs, error)) return false;
+    if (!transition(SceneId::Playing, nowMs, error)) return false;
+    m_game = std::move(game);
+    m_level = std::move(level);
+    m_renderer = std::move(renderer);
+    m_character = character;
+    return true;
+}
 
 bool SceneController::request(const SceneRequest &request, qint64 nowMs, QString *error) {
     if (error) {
@@ -53,11 +89,7 @@ bool SceneController::request(const SceneRequest &request, qint64 nowMs, QString
             !isSupportedCharacter(*request.character)) {
             break;
         }
-        if (error) {
-            *error = QStringLiteral("Starting a game is unavailable until A-04 "
-                                    "integrates a prepared session.");
-        }
-        return false;
+        return startGame(*request.character, nowMs, error);
     case SceneRequestKind::BackToMenu:
         if (!acceptsBack(nowMs)) {
             break;
@@ -67,10 +99,7 @@ bool SceneController::request(const SceneRequest &request, qint64 nowMs, QString
         if (m_scene != SceneId::Result || !m_result.returnAllowedAtMs || nowMs < *m_result.returnAllowedAtMs) {
             break;
         }
-        if (error) {
-            *error = QStringLiteral("Restart is unavailable until A-04 integrates a prepared session.");
-        }
-        return false;
+        return startGame(m_character, nowMs, error);
     case SceneRequestKind::Quit:
         m_quitRequested = true;
         return true;
@@ -135,6 +164,18 @@ bool SceneController::step(InputFrame input, qint64 nowMs, QString *error) {
             return transition(SceneId::MainMenu, nowMs, error);
         }
     }
+    if (m_scene == SceneId::Playing && m_game) {
+        if (!m_game->updateActors(input, nowMs, error) ||
+            !m_level->advance(*m_game, nowMs, error) ||
+            !m_game->updateCombat(nowMs, error)) {
+            m_game->end();
+            m_renderer->reset();
+            transition(SceneId::MainMenu, nowMs, nullptr);
+            return false;
+        }
+        const GameResult result = m_game->result();
+        if (result.outcome != GameOutcome::None) return enterResult(result, nowMs, error);
+    }
     return true;
 }
 
@@ -144,6 +185,10 @@ bool SceneController::transition(SceneId scene, qint64 nowMs, QString *error) {
             *error = QStringLiteral("Scene time cannot move backward.");
         }
         return false;
+    }
+    if (scene == SceneId::MainMenu && m_game) {
+        m_game->end();
+        if (m_renderer) m_renderer->reset();
     }
     m_scene = scene;
     m_sceneEnteredAtMs = nowMs;

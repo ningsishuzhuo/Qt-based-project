@@ -1,6 +1,7 @@
 #include "game_window.h"
 
 #include "platform/resource_paths.h"
+#include "render/game_renderer.h"
 
 #include <QCloseEvent>
 #include <QFocusEvent>
@@ -19,8 +20,9 @@ constexpr qreal kLogicalHeight = 600.0;
 
 } // namespace
 
-GameWindow::GameWindow(QWidget *parent)
+GameWindow::GameWindow(QWidget *parent, LevelId launchLevel)
     : QWidget(parent),
+      m_sceneController(launchLevel, &m_assets),
       m_ui(m_assets, [this](VolumeChannel channel, int delta) {
           adjustVolume(channel, delta);
       }),
@@ -103,6 +105,8 @@ void GameWindow::paintEvent(QPaintEvent *) {
                 Qt::AlignCenter,
                 QStringLiteral("Final Project"));
         }
+    } else if (context.scene == SceneId::Playing && m_sceneController.renderer() && m_sceneController.gameState()) {
+        m_sceneController.renderer()->draw(painter, *m_sceneController.gameState(), false);
     } else {
         m_ui.draw(painter, context);
     }
@@ -120,6 +124,10 @@ void GameWindow::paintEvent(QPaintEvent *) {
         painter.restore();
     }
 
+    if (!m_lastError.isEmpty() && m_uiLoadError.isEmpty() && context.scene != SceneId::Logo) {
+        painter.setPen(Qt::red);
+        painter.drawText(QRectF(20, 550, 760, 35), Qt::AlignCenter, m_lastError);
+    }
     painter.restore();
 }
 

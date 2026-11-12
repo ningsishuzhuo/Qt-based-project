@@ -4,12 +4,22 @@
 #include "platform/input_state.h"
 
 #include <QString>
+#include <memory>
 
 namespace QtPort {
 
+class AssetStore;
+class GameSession;
+class LevelController;
+class GameRenderer;
+struct GameState;
+
 class SceneController final {
   public:
-    explicit SceneController(LevelId launchLevelId = LevelId::Icefield);
+    explicit SceneController(LevelId launchLevelId = LevelId::Icefield, AssetStore *assets = nullptr);
+    ~SceneController();
+    const GameState *gameState() const;
+    const GameRenderer *renderer() const { return m_renderer.get(); }
 
     SceneId scene() const { return m_scene; }
     qint64 sceneEnteredAtMs() const { return m_sceneEnteredAtMs; }
@@ -26,6 +36,12 @@ class SceneController final {
     bool handleKeyboardEvent(const InputEvent &event, qint64 nowMs, QString *error);
     bool acceptsBack(qint64 nowMs) const;
 
+    bool startGame(CharacterId character, qint64 nowMs, QString *error);
+    AssetStore *m_assets;
+    std::unique_ptr<GameSession> m_game;
+    std::unique_ptr<LevelController> m_level;
+    std::unique_ptr<GameRenderer> m_renderer;
+    CharacterId m_character = CharacterId::Moon;
     LevelId m_launchLevelId;
     SceneId m_scene = SceneId::Logo;
     qint64 m_sceneEnteredAtMs = 0;

@@ -1,5 +1,6 @@
-﻿
+
 #include "app/game_window.h"
+#include "game/game_state.h"
 
 #include <QElapsedTimer>
 #include <QSignalSpy>
@@ -101,6 +102,55 @@ private:
     }
 
 private slots:
+    void minimalCombatThroughSceneController() {
+        AssetStore assets;
+        SceneController controller(LevelId::IcefieldMinimal, &assets);
+        QString error;
+        QVERIFY(controller.step({}, 1800, &error));
+        QVERIFY(controller.request({SceneRequestKind::OpenCharacterSelect, {}}, 1800, &error));
+        QVERIFY2(controller.request({SceneRequestKind::StartGame, CharacterId::Moon}, 1800, &error), qPrintable(error));
+        quint64 sequence = 0;
+        qint64 now = 1830;
+        for (int attack = 0; attack < 3 && controller.gameState()->enemies.front().alive; ++attack) {
+            const auto *state = controller.gameState();
+            const QPointF target = state->enemies.front().pose.worldPosition - state->camera.worldTopLeft;
+            InputFrame press;
+            press.heldActions.insert(InputAction::Attack);
+            press.events.push_back({++sequence, InputEventKind::Pressed, InputAction::Attack, false, target, true});
+            QVERIFY2(controller.step(press, now, &error), qPrintable(error));
+            now += 30;
+            InputFrame release;
+            release.events.push_back({++sequence, InputEventKind::Released, InputAction::Attack, false, target, true});
+            QVERIFY2(controller.step(release, now, &error), qPrintable(error));
+            now += 30;
+        }
+        QVERIFY(!controller.gameState()->enemies.front().alive);
+        QCOMPARE(controller.gameState()->result.outcome, GameOutcome::None);
+        QCOMPARE(controller.scene(), SceneId::Playing);
+    }
+
+    void minimalSessionStartsAdvancesAndRestarts() {
+        GameWindow window(nullptr, LevelId::IcefieldMinimal);
+        QVERIFY(enterMainMenu(window));
+        QString error;
+        qint64 now = nextRequestTime(window);
+        QVERIFY(window.requestScene({SceneRequestKind::OpenCharacterSelect, {}}, now, &error));
+        QVERIFY(!window.requestScene({SceneRequestKind::StartGame, CharacterId::Sun}, now, &error));
+        QCOMPARE(window.sceneController().scene(), SceneId::CharacterSelect);
+        QVERIFY2(window.requestScene({SceneRequestKind::StartGame, CharacterId::Moon}, now, &error), qPrintable(error));
+        QCOMPARE(window.sceneController().scene(), SceneId::Playing);
+        QVERIFY(window.sceneController().gameState());
+        QCOMPARE(window.sceneController().gameState()->enemies.size(), size_t(1));
+        QVERIFY(waitForStep(window, now + 30) >= 0);
+        QCOMPARE(window.sceneController().gameState()->result.outcome, GameOutcome::None);
+        now = nextRequestTime(window);
+        QVERIFY(window.requestScene({SceneRequestKind::BackToMenu, {}}, now, &error));
+        QVERIFY(!window.sceneController().gameState());
+        QVERIFY(window.requestScene({SceneRequestKind::OpenCharacterSelect, {}}, now, &error));
+        QVERIFY2(window.requestScene({SceneRequestKind::StartGame, CharacterId::Moon}, now, &error), qPrintable(error));
+        QCOMPARE(window.sceneController().gameState()->enemies.size(), size_t(1));
+    }
+
     void successfulRequestClearsPreviousError() {
         GameWindow window;
         QString error;
@@ -384,7 +434,7 @@ private slots:
         ));
 
         QVERIFY(!firstError.isEmpty());
-        QVERIFY(firstError.contains(QStringLiteral("A-04")));
+        QVERIFY(firstError.contains(QStringLiteral("--minimal")));
 
         QCOMPARE(
             window.sceneController().scene(),
