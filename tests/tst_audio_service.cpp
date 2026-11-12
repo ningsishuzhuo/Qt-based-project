@@ -90,7 +90,9 @@ private slots:
         QCOMPARE(volumes.battle, 10);
     }
 
-    void originalMusicTrackRequestsAreAccepted() {
+    // Verifies that all original music resource paths are accepted.
+    // This does not verify asynchronous media loading or MP3 decoding.
+    void originalMusicResourcePathsAreAccepted() {
         QtPort::AudioService audio;
 
         const QtPort::MusicTrack tracks[] = {

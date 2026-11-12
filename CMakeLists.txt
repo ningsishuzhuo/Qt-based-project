@@ -117,9 +117,17 @@ if(BUILD_TESTING)
     # C-02 audio service tests.
     add_executable(qt_port_audio_tests tests/tst_audio_service.cpp)
     target_link_libraries(qt_port_audio_tests PRIVATE qt_port_core Qt6::Test)
+
+    # Keep audio test assets separate from the main application's post-build asset copy.
+    set_target_properties(qt_port_audio_tests PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/audio_tests"
+    )
+
     deploy_assets(qt_port_audio_tests)
+
     add_test(NAME qt_port_audio_service COMMAND qt_port_audio_tests)
     set_tests_properties(qt_port_audio_service PROPERTIES TIMEOUT 30)
+
     add_executable(qt_port_game_tests tests/tst_game_session.cpp)
     target_link_libraries(qt_port_game_tests PRIVATE qt_port_game Qt6::Test)
 

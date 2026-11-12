@@ -37,7 +37,18 @@ Linux 先安装 CMake、Ninja、C++ 编译器，以及 Qt 官方套件需要的�
 
 Windows/Linux CI 的版本统一设置在 `.github/workflows/build.yml` 的 `env.QT_VERSION`。两个平台均通过 `install-qt-action` 安装该版本和 `qtmultimedia`。Windows 使用 `win64_msvc2022_64`，Linux 使用 `linux_gcc_64`。调整版本后，在 PR 中确认两平台的素材校验、构建和测试结果。
 
-构建时自动把 `assets` 复制到程序旁边。程序从自身目录读取资源，不依赖启动终端的工作目录。当前窗口显示原版 Logo，可用 Esc/F4 退出。
+### Windows Qt Multimedia 部署
 
+Windows 发布版本除主程序和 `assets` 外，还需要部署 Qt Multimedia 运行依赖。推荐使用与构建套件匹配的 `windeployqt` 自动收集依赖，并显式启用 Multimedia 插件：
+
+```powershell
+windeployqt --release --add-plugin-types multimedia .\build\Release\final_project_qt.exe
+```
+
+部署时应确认包含 Qt Multimedia 插件（`multimedia/ffmpegmediaplugin.dll`、`multimedia/windowsmediaplugin.dll`）及 FFmpeg 运行库（`avcodec`、`avformat`、`avutil`、`swresample`、`swscale`）。手工部署时还需注意 `Qt6Multimedia.dll` 对 `Qt6Network.dll` 的依赖。
+
+Debug 构建使用带 `d` 后缀的 Qt Debug DLL，不能与 Release 运行库混用。最终发布包应在未安装 Qt 的干净 Windows 环境中验证。
+
+构建时自动把 `assets` 复制到程序旁边。程序从自身目录读取资源，不依赖启动终端的工作目录。当前窗口显示原版 Logo，可用 Esc/F4 退出。
 
 原素材校验：`python tools/verify_assets.py`（Linux 可用 `python3`）。自动构建记录见仓库 Actions，检查范围是当前骨架，尚不覆盖完整游戏。
