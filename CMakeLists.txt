@@ -147,6 +147,15 @@ if(BUILD_TESTING)
         TIMEOUT 30
     )
 
+    # Separate executable directory intentionally has no deployed assets.
+    add_executable(qt_port_missing_assets_tests tests/tst_minimal_missing_assets.cpp)
+    target_link_libraries(qt_port_missing_assets_tests PRIVATE qt_port_core Qt6::Test)
+    set_target_properties(qt_port_missing_assets_tests PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/missing_assets_tests"
+    )
+    add_test(NAME qt_port_missing_assets COMMAND qt_port_missing_assets_tests)
+    set_tests_properties(qt_port_missing_assets PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
+
     # B-01 level controller tests.
     add_executable(qt_port_level_tests tests/tst_level_controller.cpp)
     target_link_libraries(qt_port_level_tests PRIVATE qt_port_game Qt6::Test)

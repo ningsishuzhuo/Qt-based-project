@@ -285,6 +285,7 @@ UiContext GameWindow::makeUiContext(qint64 nowMs) const {
     context.scene = m_sceneController.scene();
     context.sceneEnteredAtMs = m_sceneController.sceneEnteredAtMs();
     context.nowMs = nowMs;
+    context.result = m_sceneController.result();
     context.volumes = m_volumes;
 
     return context;

@@ -10,6 +10,14 @@
 
 using namespace QtPort;
 
+namespace QtPort {
+struct GameWindowTestAccess {
+    static UiContext context(const GameWindow &window, qint64 nowMs) {
+        return window.makeUiContext(nowMs);
+    }
+};
+} // namespace QtPort
+
 class GameWindowUiTest final : public QObject {
     Q_OBJECT
 
@@ -111,6 +119,17 @@ private slots:
         QVERIFY2(controller.request({SceneRequestKind::StartGame, CharacterId::Moon}, 1800, &error), qPrintable(error));
         quint64 sequence = 0;
         qint64 now = 1830;
+        const auto *initial = controller.gameState();
+        const QPointF initialTarget = initial->enemies.front().pose.worldPosition - initial->camera.worldTopLeft;
+        const QPointF initialPosition = initial->player.pose.worldPosition;
+        InputFrame firstInput;
+        firstInput.heldActions.insert(InputAction::Attack);
+        firstInput.heldActions.insert(InputAction::MoveRight);
+        firstInput.events.push_back({++sequence, InputEventKind::Pressed, InputAction::Attack, false, initialTarget, true});
+        QVERIFY2(controller.step(firstInput, now, &error), qPrintable(error));
+        QVERIFY(!controller.gameState()->player.charging);
+        QCOMPARE(controller.gameState()->player.pose.worldPosition, initialPosition);
+        now += 30;
         for (int attack = 0; attack < 3 && controller.gameState()->enemies.front().alive; ++attack) {
             const auto *state = controller.gameState();
             const QPointF target = state->enemies.front().pose.worldPosition - state->camera.worldTopLeft;
@@ -127,6 +146,24 @@ private slots:
         QVERIFY(!controller.gameState()->enemies.front().alive);
         QCOMPARE(controller.gameState()->result.outcome, GameOutcome::None);
         QCOMPARE(controller.scene(), SceneId::Playing);
+    }
+
+    void resultIsExposedToUiAndClearedOnReturn() {
+        GameWindow window(nullptr, LevelId::IcefieldMinimal);
+        QVERIFY(enterMainMenu(window));
+        QString error;
+        const qint64 now = nextRequestTime(window);
+        QVERIFY(window.requestScene({SceneRequestKind::OpenCharacterSelect, {}}, now, &error));
+        QVERIFY2(window.requestScene({SceneRequestKind::StartGame, CharacterId::Moon}, now, &error), qPrintable(error));
+        auto &controller = const_cast<SceneController &>(window.sceneController());
+        const GameResult result{GameOutcome::Defeat, now, now + 3000};
+        QVERIFY2(controller.enterResult(result, now, &error), qPrintable(error));
+        const UiContext context = GameWindowTestAccess::context(window, now);
+        QCOMPARE(context.result.outcome, GameOutcome::Defeat);
+        QCOMPARE(context.result.finishedAtMs, result.finishedAtMs);
+        QCOMPARE(context.result.returnAllowedAtMs, result.returnAllowedAtMs);
+        QVERIFY(window.requestScene({SceneRequestKind::BackToMenu, {}}, now + 3000, &error));
+        QCOMPARE(GameWindowTestAccess::context(window, now + 3000).result.outcome, GameOutcome::None);
     }
 
     void minimalSessionStartsAdvancesAndRestarts() {

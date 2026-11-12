@@ -20,6 +20,7 @@ class SceneController final {
     ~SceneController();
     const GameState *gameState() const;
     const GameRenderer *renderer() const { return m_renderer.get(); }
+    GameResult result() const { return m_result; }
 
     SceneId scene() const { return m_scene; }
     qint64 sceneEnteredAtMs() const { return m_sceneEnteredAtMs; }
@@ -48,6 +49,7 @@ class SceneController final {
     qint64 m_lastStepMs = -1;
     bool m_quitRequested = false;
     bool m_logoQuitPending = false;
+    bool m_firstGameStep = false;
     GameResult m_result;
 };
 

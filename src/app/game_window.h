@@ -44,6 +44,7 @@ class GameWindow final : public QWidget {
     void closeEvent(QCloseEvent *event) override;
 
   private:
+    friend struct GameWindowTestAccess;
     void advanceSimulation(qint64 nowMs);
     LogicalPoint logicalPoint(const QPointF &windowPosition) const;
     UiContext makeUiContext(qint64 nowMs) const;

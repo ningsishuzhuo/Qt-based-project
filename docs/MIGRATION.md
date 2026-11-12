@@ -308,6 +308,7 @@ struct UiContext {
 explicit SceneController(LevelId launchLevelId = LevelId::Icefield, AssetStore* assets = nullptr);
 const GameState* SceneController::gameState() const;
 const GameRenderer* SceneController::renderer() const;
+GameResult SceneController::result() const;
 SceneId SceneController::scene() const;
 bool SceneController::request(const SceneRequest& request, qint64 nowMs, QString* error);
 bool SceneController::step(InputFrame input, qint64 nowMs, QString* error);

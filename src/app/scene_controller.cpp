@@ -53,6 +53,8 @@ bool SceneController::startGame(CharacterId character, qint64 nowMs, QString *er
     m_level = std::move(level);
     m_renderer = std::move(renderer);
     m_character = character;
+    m_result = {};
+    m_firstGameStep = true;
     return true;
 }
 
@@ -165,6 +167,10 @@ bool SceneController::step(InputFrame input, qint64 nowMs, QString *error) {
         }
     }
     if (m_scene == SceneId::Playing && m_game) {
+        if (m_firstGameStep) {
+            input = {};
+            m_firstGameStep = false;
+        }
         if (!m_game->updateActors(input, nowMs, error) ||
             !m_level->advance(*m_game, nowMs, error) ||
             !m_game->updateCombat(nowMs, error)) {
@@ -186,9 +192,11 @@ bool SceneController::transition(SceneId scene, qint64 nowMs, QString *error) {
         }
         return false;
     }
-    if (scene == SceneId::MainMenu && m_game) {
-        m_game->end();
+    if (scene == SceneId::MainMenu) {
+        if (m_game) m_game->end();
         if (m_renderer) m_renderer->reset();
+        m_result = {};
+        m_firstGameStep = false;
     }
     m_scene = scene;
     m_sceneEnteredAtMs = nowMs;
