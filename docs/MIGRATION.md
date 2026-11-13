@@ -201,13 +201,13 @@ GameState 最低公开字段如下。D 在内部持有可写实例，A/B/C 从 c
 | ActorPose | QPointF worldPosition，bool faceRight，ActorAction action，qint64 actionStartedAtMs |
 | ActorAction | 枚举 Idle、Walk、Dash、Charge、Cast、AttackWindup、Attack、Slam、Roar、Jump、Dead |
 | PlayerState | CharacterId character，ActorPose pose，int hp/maxHp/armor/maxArmor/maxEnergy，float energy，qint64 ultimateReadyAtMs/dashReadyAtMs，bool charging/ultimateActive，optional<qint64> chargeStartedAtMs/ultimateEndsAtMs |
-| EnemyState | EntityId id，EnemyKind kind，EnemyTier tier，ActorPose pose，int hp/maxHp，bool alive/visible。visible 由 D 按统一视野与数量配额计算 |
-| AttackView | EntityId id，AttackKind kind，QPointF worldPosition，qreal angleDegrees，qint64 startedAtMs |
+| EnemyState | EntityId id，EnemyKind kind，EnemyTier tier，ActorPose pose，int hp/maxHp，bool alive/visible，bool breakStateActive（雪猿破防状态，供状态读取方展示）。visible 由 D 按统一视野与数量配额计算 |
+| AttackView | EntityId id，AttackKind kind，QPointF worldPosition/worldVelocity，qreal angleDegrees，qint64 startedAtMs/hitArmedAtMs，int damage。worldVelocity 为每个 30ms 逻辑步的世界位移；hitArmedAtMs 为允许命中的逻辑时间；damage 单位为生命点，攻击已消费后为 0 |
 | AttackKind | 枚举 PlayerBullet、LoveBullet、SunSwordQi、MinerBullet、BossCrossBullet |
 | EffectView | EntityId id，EffectKind kind，EffectPhase phase，QPointF worldPosition/targetWorldPosition/direction，QSizeF worldSize，qreal radius/angleDegrees/opacity，qint64 startedAtMs/endsAtMs，int revealedCount，optional<ActorPose> actorPose。残影使用生成时的 actorPose |
 | EffectKind | 枚举 DashAfterimage、SunSlash、SunCriticalHalo、SunShield、MoonCharge、MoonRain、MoonFireball、MoonWave、MoonCage、LoveRecover、LovePurify、Shockwave、EmpoweredShockwave、IceSpikeRow、ArmorBreak |
 | EffectPhase | 枚举 Telegraph、Active、Fading，由 D 给出当前表现阶段 |
-| DropState | EntityId id，DropKind kind，QPointF worldPosition，bool active。DropKind 为 Energy、RecoverPotion、EnergyPotion、LifePotion |
+| DropState | EntityId id，DropKind kind，QPointF worldPosition/worldVelocity，int value/settleStepsRemaining，bool active。worldVelocity 为每个 30ms 逻辑步的世界位移；settleStepsRemaining 为剩余抛掷衰减步数；value 仅用于 Energy 掉落，单位为能量点。DropKind 为 Energy、RecoverPotion、EnergyPotion、LifePotion |
 | ObstacleState | EntityId id，ObstacleDefinition definition，int hp，bool destroyed，供碰撞和绘图共用 |
 
 energy 的单位为能量点，与 maxEnergy 同尺度。maxEnergy 为角色定义中的正整数，energy 为有限 float，范围为 [0, maxEnergy]，初始化为 float(maxEnergy)。D 保留单精度小数参与耗能和恢复，每次修改后钳制范围，不逐步取整。B 的 HUD 比例使用 energy/maxEnergy，显示取整不回写逻辑。数值文字的原版取整方式待 B 核对确认。

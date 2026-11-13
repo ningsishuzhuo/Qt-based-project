@@ -51,6 +51,7 @@ struct EnemyState {
     int maxHp = 0;
     bool alive = false;
     bool visible = false;
+    bool breakStateActive = false;
 };
 
 enum class AttackKind { PlayerBullet, LoveBullet, SunSwordQi, MinerBullet, BossCrossBullet };
@@ -59,8 +60,11 @@ struct AttackView {
     EntityId id = 0;
     AttackKind kind = AttackKind::PlayerBullet;
     QPointF worldPosition;
+    QPointF worldVelocity;
     qreal angleDegrees = 0.0;
     qint64 startedAtMs = 0;
+    qint64 hitArmedAtMs = 0;
+    int damage = 0;
 };
 
 enum class EffectKind {
@@ -105,6 +109,9 @@ struct DropState {
     EntityId id = 0;
     DropKind kind = DropKind::Energy;
     QPointF worldPosition;
+    QPointF worldVelocity;
+    int value = 0;
+    int settleStepsRemaining = 0;
     bool active = false;
 };
 

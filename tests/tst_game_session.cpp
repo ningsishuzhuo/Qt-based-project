@@ -99,6 +99,91 @@ bool runD02Step(GameSession &session, LevelController &levels, const InputFrame 
            session.updateCombat(nowMs, error);
 }
 
+bool runSessionStep(GameSession &session, const InputFrame &input, qint64 nowMs, QString *error) {
+    return session.updateActors(input, nowMs, error) && session.updateCombat(nowMs, error);
+}
+
+EnemyState findEnemy(const GameState &state, EnemyKind kind);
+InputEvent attackEvent(InputEventKind kind, quint64 sequence, QPointF logicalPosition, bool insideViewport);
+
+bool chargeMoonRainAtEnemy(GameSession &session, EnemyKind targetKind, qint64 &nowMs, quint64 &eventSequence,
+                           QString *error) {
+    const auto currentTarget = [&session, targetKind]() {
+        const EnemyState target = findEnemy(*session.state(), targetKind);
+        return target.pose.worldPosition - session.state()->camera.worldTopLeft;
+    };
+    InputFrame press;
+    press.heldActions.insert(InputAction::Attack);
+    press.events.push_back(attackEvent(InputEventKind::Pressed, eventSequence++, currentTarget(), true));
+    if (!runSessionStep(session, press, nowMs, error)) {
+        return false;
+    }
+    for (int elapsed = 30; elapsed < 2520; elapsed += 30) {
+        nowMs += 30;
+        InputFrame held;
+        held.heldActions.insert(InputAction::Attack);
+        if (!runSessionStep(session, held, nowMs, error)) {
+            return false;
+        }
+    }
+    nowMs += 30;
+    InputFrame release;
+    release.events.push_back(attackEvent(InputEventKind::Released, eventSequence++, currentTarget(), true));
+    return runSessionStep(session, release, nowMs, error);
+}
+
+bool chargeMoonRainAtBoss(GameSession &session, qint64 &nowMs, quint64 &eventSequence, QString *error) {
+    return chargeMoonRainAtEnemy(session, EnemyKind::SnowApeKing, nowMs, eventSequence, error);
+}
+
+LevelDefinition combatLevel(int normalCount, int eliteCount, bool bossEnabled) {
+    LevelDefinition level = minimalLevel();
+    level.id = LevelId::Icefield;
+    level.obstacles.clear();
+    level.wave.bossEnabled = bossEnabled;
+    level.wave.normalEnemyCount = normalCount;
+    level.wave.eliteEnemyCount = eliteCount;
+    level.wave.spawnGridRows = std::max(1, normalCount + eliteCount);
+    level.wave.spawnGridColumns = 1;
+    level.wave.bossSwitchAliveThreshold = bossEnabled ? 1 : 0;
+    level.wave.normalVisibleLimit = 5;
+    level.wave.eliteVisibleLimit = 2;
+    level.wave.normalVisibleLimitWithBoss = 4;
+    level.wave.eliteVisibleLimitWithBoss = 1;
+    return level;
+}
+
+bool startCombatSession(GameSession &session, const LevelDefinition &level, const std::vector<EnemySpawn> &spawns,
+                        QString *error, quint32 seed = 42) {
+    SessionOptions options;
+    options.randomSeed = seed;
+    if (!session.initialize(options, level, 0, error)) {
+        return false;
+    }
+    StageCommand initial;
+    initial.enemies = spawns;
+    return session.applyStage(initial, 0, error);
+}
+
+bool startBossSession(GameSession &session, const LevelDefinition &level, QPointF bossPosition, QString *error,
+                      quint32 seed = 42) {
+    if (!startCombatSession(session, level, {{EnemyKind::Miner, EnemyTier::Normal, QPointF(2900.0, 1800.0)}}, error,
+                            seed)) {
+        return false;
+    }
+    StageCommand bossStage;
+    bossStage.action = StageAction::EnterBoss;
+    bossStage.enemies.push_back({EnemyKind::Miner, EnemyTier::Normal, QPointF(2900.0, 1800.0)});
+    bossStage.boss = EnemySpawn{EnemyKind::SnowApeKing, EnemyTier::Boss, bossPosition};
+    return session.applyStage(bossStage, 0, error);
+}
+
+EnemyState findEnemy(const GameState &state, EnemyKind kind) {
+    const auto found = std::find_if(state.enemies.cbegin(), state.enemies.cend(),
+                                    [kind](const EnemyState &enemy) { return enemy.kind == kind; });
+    return found == state.enemies.cend() ? EnemyState{} : *found;
+}
+
 InputEvent attackEvent(InputEventKind kind, quint64 sequence, QPointF logicalPosition, bool insideViewport) {
     return {sequence, kind, InputAction::Attack, false, logicalPosition, insideViewport};
 }
@@ -134,6 +219,13 @@ class GameSessionTest final : public QObject {
     void unsupportedCharacterReturnsConcreteError();
     void reinitializeClearsCombatStateAndNewGameIsIndependent();
     void readOnlyStateQueriesDoNotDependOnRedrawFrequency();
+    void minerProjectileHitsAndMissesAtFixedTimes();
+    void snowApeShockwaveHitsAndMissesAtFixedTimes();
+    void bossSpikeRowHitsAndMissesAtFixedTimes();
+    void bossCrossRingSpawnsConfiguredProjectiles();
+    void bossCrossSpiralEmitsFourProjectileBursts();
+    void enemyDeathDropsCanBePickedUp();
+    void stageTransitionDoesNotRegenerateAfterBossPhase();
 };
 
 void GameSessionTest::definitionsUseRuntimeValuesAndRejectUnknownIds() {
@@ -535,7 +627,14 @@ void GameSessionTest::movementClampsAtMapBoundsAndBlocksObstacles() {
     GameSession boundarySession;
     LevelController boundaryLevels;
     QString error;
-    QVERIFY2(startD02Minimal(boundarySession, boundaryLevels, &error), qPrintable(error));
+    const LevelDefinition *boundaryDefinition = boundaryLevels.definition(LevelId::IcefieldMinimal);
+    QVERIFY(boundaryDefinition);
+    LevelDefinition emptyBattle = *boundaryDefinition;
+    emptyBattle.obstacles.clear();
+    emptyBattle.wave.normalEnemyCount = 0;
+    SessionOptions boundaryOptions;
+    QVERIFY2(boundarySession.initialize(boundaryOptions, emptyBattle, 0, &error), qPrintable(error));
+    QVERIFY2(boundarySession.applyStage(StageCommand{}, 0, &error), qPrintable(error));
     InputFrame right;
     right.heldActions.insert(InputAction::MoveRight);
     for (qint64 step = 0; step < 190; ++step) {
@@ -569,6 +668,7 @@ void GameSessionTest::moonAttackConsumesPressReleaseEdgesAndDamagesOnce() {
     QString error;
     QVERIFY2(startD02Minimal(session, levels, &error), qPrintable(error));
     const QPointF target = enemyLogicalPosition(*session.state());
+    const QPointF worldTarget = target + session.state()->camera.worldTopLeft;
 
     InputFrame press;
     press.heldActions.insert(InputAction::Attack);
@@ -576,7 +676,7 @@ void GameSessionTest::moonAttackConsumesPressReleaseEdgesAndDamagesOnce() {
     QVERIFY2(runD02Step(session, levels, press, 0, &error), qPrintable(error));
     QVERIFY(session.state()->player.charging);
     QCOMPARE(static_cast<int>(session.state()->effects.front().kind), static_cast<int>(EffectKind::MoonCharge));
-    QCOMPARE(session.state()->effects.front().worldPosition, session.state()->enemies.front().pose.worldPosition);
+    QCOMPARE(session.state()->effects.front().worldPosition, worldTarget);
 
     for (qint64 nowMs = 30; nowMs < 1020; nowMs += 30) {
         InputFrame held;
@@ -591,7 +691,7 @@ void GameSessionTest::moonAttackConsumesPressReleaseEdgesAndDamagesOnce() {
     QCOMPARE(session.state()->player.energy, 147.0F);
     QVERIFY(!session.state()->player.charging);
     QCOMPARE(static_cast<int>(session.state()->effects.front().kind), static_cast<int>(EffectKind::MoonRain));
-    QCOMPARE(session.state()->effects.front().worldPosition, session.state()->enemies.front().pose.worldPosition);
+    QCOMPARE(session.state()->effects.front().worldPosition, worldTarget);
     QVERIFY(std::abs(session.state()->effects.front().radius - 67.32) < 0.01);
 
     QVERIFY2(runD02Step(session, levels, InputFrame{}, 1050, &error), qPrintable(error));
@@ -834,6 +934,382 @@ void GameSessionTest::readOnlyStateQueriesDoNotDependOnRedrawFrequency() {
     QCOMPARE(left->enemies.front().hp, right->enemies.front().hp);
     QCOMPARE(left->enemies.front().alive, right->enemies.front().alive);
     QCOMPARE(left->effects.size(), right->effects.size());
+}
+
+void GameSessionTest::minerProjectileHitsAndMissesAtFixedTimes() {
+    const LevelDefinition level = combatLevel(1, 0, false);
+    QString error;
+
+    GameSession hitSession;
+    QVERIFY2(startCombatSession(hitSession, level, {{EnemyKind::Miner, EnemyTier::Normal, QPointF(1900.0, 1200.0)}},
+                                &error, 83),
+             qPrintable(error));
+    for (qint64 nowMs = 30; nowMs <= 3600; nowMs += 30) {
+        QVERIFY2(runSessionStep(hitSession, InputFrame{}, nowMs, &error), qPrintable(error));
+    }
+    QVERIFY(hitSession.state()->player.armor < hitSession.state()->player.maxArmor ||
+            hitSession.state()->player.hp < hitSession.state()->player.maxHp);
+
+    GameSession missSession;
+    QVERIFY2(startCombatSession(missSession, level, {{EnemyKind::Miner, EnemyTier::Normal, QPointF(1900.0, 1200.0)}},
+                                &error, 83),
+             qPrintable(error));
+    qint64 nowMs = 30;
+    bool projectileSpawned = false;
+    for (; nowMs <= 1800; nowMs += 30) {
+        QVERIFY2(runSessionStep(missSession, InputFrame{}, nowMs, &error), qPrintable(error));
+        projectileSpawned =
+            std::any_of(missSession.state()->attacks.cbegin(), missSession.state()->attacks.cend(),
+                        [](const AttackView &attack) { return attack.kind == AttackKind::MinerBullet; });
+        if (projectileSpawned) {
+            break;
+        }
+    }
+    QVERIFY(projectileSpawned);
+    nowMs += 30;
+    InputFrame evade;
+    evade.heldActions.insert(InputAction::MoveUp);
+    for (int step = 0; step < 60; ++step, nowMs += 30) {
+        QVERIFY2(runSessionStep(missSession, evade, nowMs, &error), qPrintable(error));
+    }
+    QCOMPARE(missSession.state()->player.armor, missSession.state()->player.maxArmor);
+    QCOMPARE(missSession.state()->player.hp, missSession.state()->player.maxHp);
+}
+
+void GameSessionTest::snowApeShockwaveHitsAndMissesAtFixedTimes() {
+    const LevelDefinition level = combatLevel(0, 1, false);
+    const std::vector<EnemySpawn> spawns = {{EnemyKind::SnowApe, EnemyTier::Elite, QPointF(1710.0, 1200.0)}};
+    QString error;
+
+    GameSession hitSession;
+    QVERIFY2(startCombatSession(hitSession, level, spawns, &error, 13), qPrintable(error));
+    for (qint64 nowMs = 30; nowMs <= 4200; nowMs += 30) {
+        QVERIFY2(runSessionStep(hitSession, InputFrame{}, nowMs, &error), qPrintable(error));
+    }
+    QVERIFY(hitSession.state()->player.armor < hitSession.state()->player.maxArmor ||
+            hitSession.state()->player.hp < hitSession.state()->player.maxHp);
+
+    GameSession missSession;
+    QVERIFY2(startCombatSession(missSession, level, spawns, &error, 13), qPrintable(error));
+    qint64 nowMs = 30;
+    bool shockwaveSpawned = false;
+    for (; nowMs <= 4200; nowMs += 30) {
+        QVERIFY2(runSessionStep(missSession, InputFrame{}, nowMs, &error), qPrintable(error));
+        shockwaveSpawned = std::any_of(
+            missSession.state()->effects.cbegin(), missSession.state()->effects.cend(), [](const EffectView &effect) {
+                return effect.kind == EffectKind::Shockwave || effect.kind == EffectKind::EmpoweredShockwave;
+            });
+        if (shockwaveSpawned) {
+            break;
+        }
+    }
+    QVERIFY(shockwaveSpawned);
+    nowMs += 30;
+    InputFrame evade;
+    evade.heldActions.insert(InputAction::MoveUp);
+    for (int step = 0; step < 36; ++step, nowMs += 30) {
+        QVERIFY2(runSessionStep(missSession, evade, nowMs, &error), qPrintable(error));
+    }
+    QCOMPARE(missSession.state()->player.armor, missSession.state()->player.maxArmor);
+    QCOMPARE(missSession.state()->player.hp, missSession.state()->player.maxHp);
+}
+
+void GameSessionTest::bossSpikeRowHitsAndMissesAtFixedTimes() {
+    const LevelDefinition level = combatLevel(1, 0, true);
+    QString error;
+    const QPointF bossPosition(1600.0, 900.0);
+
+    GameSession hitSession;
+    QVERIFY2(startBossSession(hitSession, level, bossPosition, &error, 6), qPrintable(error));
+    qint64 nowMs = 30;
+    bool rowSpawned = false;
+    for (; nowMs <= 30000; nowMs += 30) {
+        QVERIFY2(runSessionStep(hitSession, InputFrame{}, nowMs, &error), qPrintable(error));
+        rowSpawned = std::any_of(hitSession.state()->effects.cbegin(), hitSession.state()->effects.cend(),
+                                 [](const EffectView &effect) { return effect.kind == EffectKind::IceSpikeRow; });
+        if (rowSpawned) {
+            break;
+        }
+    }
+    QVERIFY(rowSpawned);
+    nowMs += 30;
+    for (int step = 0; step < 40 && hitSession.state()->player.armor == hitSession.state()->player.maxArmor;
+         ++step, nowMs += 30) {
+        QVERIFY2(runSessionStep(hitSession, InputFrame{}, nowMs, &error), qPrintable(error));
+    }
+    QVERIFY(hitSession.state()->player.armor < hitSession.state()->player.maxArmor ||
+            hitSession.state()->player.hp < hitSession.state()->player.maxHp);
+
+    GameSession missSession;
+    QVERIFY2(startBossSession(missSession, level, bossPosition, &error, 6), qPrintable(error));
+    nowMs = 30;
+    rowSpawned = false;
+    bool roarStarted = false;
+    for (; nowMs <= 30000; nowMs += 30) {
+        InputFrame input;
+        if (findEnemy(*missSession.state(), EnemyKind::SnowApeKing).pose.action == ActorAction::Roar) {
+            roarStarted = true;
+            input.heldActions.insert(InputAction::MoveLeft);
+        }
+        QVERIFY2(runSessionStep(missSession, input, nowMs, &error), qPrintable(error));
+        const auto found =
+            std::find_if(missSession.state()->effects.cbegin(), missSession.state()->effects.cend(),
+                         [](const EffectView &effect) { return effect.kind == EffectKind::IceSpikeRow; });
+        if (found != missSession.state()->effects.cend()) {
+            rowSpawned = true;
+            break;
+        }
+    }
+    QVERIFY(rowSpawned);
+    QVERIFY(roarStarted);
+    nowMs += 30;
+    InputFrame evade;
+    evade.heldActions.insert(InputAction::MoveLeft);
+    for (int step = 0; step < 30; ++step, nowMs += 30) {
+        QVERIFY2(runSessionStep(missSession, evade, nowMs, &error), qPrintable(error));
+    }
+    QCOMPARE(missSession.state()->player.armor, missSession.state()->player.maxArmor);
+    QCOMPARE(missSession.state()->player.hp, missSession.state()->player.maxHp);
+}
+
+void GameSessionTest::bossCrossRingSpawnsConfiguredProjectiles() {
+    const LevelDefinition level = combatLevel(1, 0, true);
+    QString error;
+    const auto startRing = [&level, &error](GameSession &session, qint64 &nowMs, quint64 &eventSequence) {
+        if (!startBossSession(session, level, QPointF(1600.0, 900.0), &error, 6) ||
+            !chargeMoonRainAtBoss(session, nowMs, eventSequence, &error) ||
+            findEnemy(*session.state(), EnemyKind::SnowApeKing).hp >= 250) {
+            return false;
+        }
+        for (int step = 0; step < 30; ++step) {
+            nowMs += 30;
+            if (!runSessionStep(session, InputFrame{}, nowMs, &error)) {
+                return false;
+            }
+            const auto count =
+                std::count_if(session.state()->attacks.cbegin(), session.state()->attacks.cend(),
+                              [](const AttackView &attack) { return attack.kind == AttackKind::BossCrossBullet; });
+            if (count > 0) {
+                return count == 24;
+            }
+        }
+        error = QStringLiteral("Boss cross ring did not spawn within its fixed windup.");
+        return false;
+    };
+
+    GameSession hitSession;
+    qint64 nowMs = 0;
+    quint64 eventSequence = 1;
+    QVERIFY2(startRing(hitSession, nowMs, eventSequence), qPrintable(error));
+    for (int step = 0; step < 40 && hitSession.state()->player.armor == hitSession.state()->player.maxArmor; ++step) {
+        nowMs += 30;
+        QVERIFY2(runSessionStep(hitSession, InputFrame{}, nowMs, &error), qPrintable(error));
+    }
+    QVERIFY(hitSession.state()->player.armor < hitSession.state()->player.maxArmor ||
+            hitSession.state()->player.hp < hitSession.state()->player.maxHp);
+
+    GameSession missSession;
+    nowMs = 0;
+    eventSequence = 1;
+    QVERIFY2(startRing(missSession, nowMs, eventSequence), qPrintable(error));
+    InputFrame evade;
+    evade.heldActions.insert(InputAction::MoveLeft);
+    for (int step = 0; step < 40; ++step) {
+        nowMs += 30;
+        QVERIFY2(runSessionStep(missSession, evade, nowMs, &error), qPrintable(error));
+    }
+    QCOMPARE(missSession.state()->player.armor, missSession.state()->player.maxArmor);
+    QCOMPARE(missSession.state()->player.hp, missSession.state()->player.maxHp);
+}
+
+void GameSessionTest::bossCrossSpiralEmitsFourProjectileBursts() {
+    const LevelDefinition level = combatLevel(1, 0, true);
+    QString error;
+    const auto startSpiral = [&level, &error](GameSession &session, qint64 &nowMs, quint64 &eventSequence,
+                                              EntityId &targetBulletId) {
+        if (!startBossSession(session, level, QPointF(1600.0, 900.0), &error, 6)) {
+            return false;
+        }
+        for (int attack = 0; attack < 5; ++attack) {
+            if (attack > 0) {
+                nowMs += 30;
+            }
+            if (!chargeMoonRainAtBoss(session, nowMs, eventSequence, &error)) {
+                return false;
+            }
+        }
+        if (findEnemy(*session.state(), EnemyKind::SnowApeKing).hp > 200) {
+            error = QStringLiteral("Fixed Moon Rain inputs did not reach the Boss spiral threshold.");
+            return false;
+        }
+
+        for (int step = 0; step < 300; ++step) {
+            nowMs += 30;
+            if (!runSessionStep(session, InputFrame{}, nowMs, &error)) {
+                return false;
+            }
+            for (const AttackView &attack : session.state()->attacks) {
+                if (attack.kind != AttackKind::BossCrossBullet) {
+                    continue;
+                }
+                const auto burstCount =
+                    std::count_if(session.state()->attacks.cbegin(), session.state()->attacks.cend(),
+                                  [&attack](const AttackView &candidate) {
+                                      return candidate.kind == AttackKind::BossCrossBullet &&
+                                             candidate.startedAtMs == attack.startedAtMs;
+                                  });
+                if (burstCount != 4) {
+                    continue;
+                }
+                const EnemyState boss = findEnemy(*session.state(), EnemyKind::SnowApeKing);
+                QPointF towardPlayer = session.state()->player.pose.worldPosition - boss.pose.worldPosition;
+                const qreal length = std::hypot(towardPlayer.x(), towardPlayer.y());
+                if (length <= 0.001) {
+                    error = QStringLiteral("Boss and player overlapped at the spiral burst.");
+                    return false;
+                }
+                towardPlayer /= length;
+                const auto target =
+                    std::max_element(session.state()->attacks.cbegin(), session.state()->attacks.cend(),
+                                     [&attack, &towardPlayer](const AttackView &left, const AttackView &right) {
+                                         const auto alignment = [&attack, &towardPlayer](const AttackView &candidate) {
+                                             if (candidate.kind != AttackKind::BossCrossBullet ||
+                                                 candidate.startedAtMs != attack.startedAtMs) {
+                                                 return -2.0;
+                                             }
+                                             const qreal speed =
+                                                 std::hypot(candidate.worldVelocity.x(), candidate.worldVelocity.y());
+                                             return (candidate.worldVelocity.x() * towardPlayer.x() +
+                                                     candidate.worldVelocity.y() * towardPlayer.y()) /
+                                                    speed;
+                                         };
+                                         return alignment(left) < alignment(right);
+                                     });
+                const qreal speed = std::hypot(target->worldVelocity.x(), target->worldVelocity.y());
+                const qreal alignment =
+                    (target->worldVelocity.x() * towardPlayer.x() + target->worldVelocity.y() * towardPlayer.y()) /
+                    speed;
+                if (target->kind != AttackKind::BossCrossBullet || target->startedAtMs != attack.startedAtMs ||
+                    alignment < 0.999) {
+                    error = QStringLiteral("Boss spiral did not include its aimed projectile.");
+                    return false;
+                }
+                targetBulletId = target->id;
+                return true;
+            }
+        }
+        error = QStringLiteral("Boss cross spiral did not emit within the fixed simulation window.");
+        return false;
+    };
+
+    GameSession hitSession;
+    qint64 nowMs = 0;
+    quint64 eventSequence = 1;
+    EntityId hitTargetId = 0;
+    QVERIFY2(startSpiral(hitSession, nowMs, eventSequence, hitTargetId), qPrintable(error));
+    const int hpBeforeHit = hitSession.state()->player.hp;
+    const int armorBeforeHit = hitSession.state()->player.armor;
+    for (int step = 0; step < 40; ++step) {
+        nowMs += 30;
+        QVERIFY2(runSessionStep(hitSession, InputFrame{}, nowMs, &error), qPrintable(error));
+        const bool targetRemains =
+            std::any_of(hitSession.state()->attacks.cbegin(), hitSession.state()->attacks.cend(),
+                        [hitTargetId](const AttackView &attack) { return attack.id == hitTargetId; });
+        if (!targetRemains) {
+            break;
+        }
+    }
+    QVERIFY(std::none_of(hitSession.state()->attacks.cbegin(), hitSession.state()->attacks.cend(),
+                         [hitTargetId](const AttackView &attack) { return attack.id == hitTargetId; }));
+    QVERIFY(hitSession.state()->player.hp < hpBeforeHit || hitSession.state()->player.armor < armorBeforeHit);
+
+    GameSession missSession;
+    nowMs = 0;
+    eventSequence = 1;
+    EntityId missTargetId = 0;
+    QVERIFY2(startSpiral(missSession, nowMs, eventSequence, missTargetId), qPrintable(error));
+    const auto target = std::find_if(missSession.state()->attacks.cbegin(), missSession.state()->attacks.cend(),
+                                     [missTargetId](const AttackView &attack) { return attack.id == missTargetId; });
+    QVERIFY(target != missSession.state()->attacks.cend());
+    InputFrame evade;
+    if (std::abs(target->worldVelocity.y()) >= std::abs(target->worldVelocity.x())) {
+        evade.heldActions.insert(target->worldVelocity.x() >= 0.0 ? InputAction::MoveLeft : InputAction::MoveRight);
+    } else {
+        evade.heldActions.insert(target->worldVelocity.y() >= 0.0 ? InputAction::MoveUp : InputAction::MoveDown);
+    }
+    for (int step = 0; step < 40; ++step) {
+        nowMs += 30;
+        QVERIFY2(runSessionStep(missSession, evade, nowMs, &error), qPrintable(error));
+    }
+    QVERIFY(std::any_of(missSession.state()->attacks.cbegin(), missSession.state()->attacks.cend(),
+                        [missTargetId](const AttackView &attack) { return attack.id == missTargetId; }));
+}
+
+void GameSessionTest::enemyDeathDropsCanBePickedUp() {
+    const LevelDefinition level = combatLevel(1, 0, false);
+    GameSession session;
+    QString error;
+    QVERIFY2(startCombatSession(session, level, {{EnemyKind::Miner, EnemyTier::Normal, QPointF(1700.0, 1200.0)}},
+                                &error, 42),
+             qPrintable(error));
+    qint64 nowMs = 0;
+    quint64 eventSequence = 1;
+    QVERIFY2(chargeMoonRainAtEnemy(session, EnemyKind::Miner, nowMs, eventSequence, &error), qPrintable(error));
+    QVERIFY(!session.state()->enemies.front().alive);
+    QVERIFY(!session.state()->drops.empty());
+    const std::size_t initialDropCount = session.state()->drops.size();
+
+    for (int step = 0; step < 90 && session.state()->drops.size() == initialDropCount; ++step) {
+        const QPointF target = session.state()->drops.front().worldPosition;
+        const QPointF player = session.state()->player.pose.worldPosition;
+        InputFrame input;
+        if (std::abs(target.x() - player.x()) >= std::abs(target.y() - player.y())) {
+            input.heldActions.insert(target.x() < player.x() ? InputAction::MoveLeft : InputAction::MoveRight);
+        } else {
+            input.heldActions.insert(target.y() < player.y() ? InputAction::MoveUp : InputAction::MoveDown);
+        }
+        nowMs += 30;
+        QVERIFY2(runSessionStep(session, input, nowMs, &error), qPrintable(error));
+    }
+    QVERIFY(session.state()->drops.size() < initialDropCount);
+}
+
+void GameSessionTest::stageTransitionDoesNotRegenerateAfterBossPhase() {
+    LevelController levels;
+    const LevelDefinition *level = levels.definition(LevelId::Icefield);
+    QVERIFY(level);
+    GameSession session;
+    SessionOptions options;
+    options.randomSeed = 212;
+    QString error;
+    QVERIFY2(session.initialize(options, *level, 0, &error), qPrintable(error));
+    levels.reset(options.randomSeed);
+    QVERIFY2(levels.start(session, 0, &error), qPrintable(error));
+    QVERIFY(session.state());
+    QCOMPARE(session.state()->enemies.size(), std::size_t(50));
+
+    StageCommand bossStage;
+    for (const EnemyState &enemy : session.state()->enemies) {
+        bossStage.enemies.push_back({enemy.kind, enemy.tier, enemy.pose.worldPosition});
+    }
+    bossStage.action = StageAction::EnterBoss;
+    bossStage.boss = EnemySpawn{EnemyKind::SnowApeKing, EnemyTier::Boss, QPointF(1800.0, 1200.0)};
+    QVERIFY2(session.applyStage(bossStage, 0, &error), qPrintable(error));
+    QCOMPARE(session.state()->phase, BattlePhase::BossFight);
+    QCOMPARE(session.state()->enemies.size(), std::size_t(51));
+    std::set<EntityId> ids;
+    for (const EnemyState &enemy : session.state()->enemies) {
+        QVERIFY(ids.insert(enemy.id).second);
+    }
+
+    for (qint64 nowMs = 30; nowMs <= 600; nowMs += 30) {
+        QVERIFY2(runD02Step(session, levels, InputFrame{}, nowMs, &error), qPrintable(error));
+        QCOMPARE(session.state()->phase, BattlePhase::BossFight);
+        QCOMPARE(session.state()->enemies.size(), std::size_t(51));
+        QCOMPARE(std::count_if(session.state()->enemies.cbegin(), session.state()->enemies.cend(),
+                               [](const EnemyState &enemy) { return enemy.kind == EnemyKind::SnowApeKing; }),
+                 1);
+    }
 }
 
 QTEST_GUILESS_MAIN(GameSessionTest)
