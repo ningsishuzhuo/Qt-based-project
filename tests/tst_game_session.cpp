@@ -225,6 +225,7 @@ class GameSessionTest final : public QObject {
     void bossCrossRingSpawnsConfiguredProjectiles();
     void bossCrossSpiralEmitsFourProjectileBursts();
     void enemyDeathDropsCanBePickedUp();
+    void deadEnemyStopsFiringAndContactCollision();
     void stageTransitionDoesNotRegenerateAfterBossPhase();
 };
 
@@ -1272,6 +1273,59 @@ void GameSessionTest::enemyDeathDropsCanBePickedUp() {
         QVERIFY2(runSessionStep(session, input, nowMs, &error), qPrintable(error));
     }
     QVERIFY(session.state()->drops.size() < initialDropCount);
+}
+
+void GameSessionTest::deadEnemyStopsFiringAndContactCollision() {
+    const LevelDefinition level = combatLevel(1, 0, false);
+    GameSession session;
+    QString error;
+    QVERIFY2(
+        startCombatSession(session, level, {{EnemyKind::Miner, EnemyTier::Normal, QPointF(1700.0, 1200.0)}}, &error, 7),
+        qPrintable(error));
+
+    qint64 nowMs = 0;
+    quint64 eventSequence = 1;
+    QVERIFY2(chargeMoonRainAtEnemy(session, EnemyKind::Miner, nowMs, eventSequence, &error), qPrintable(error));
+    const EnemyState deadMiner = findEnemy(*session.state(), EnemyKind::Miner);
+    QCOMPARE(deadMiner.hp, 0);
+    QVERIFY(!deadMiner.alive);
+    QCOMPARE(static_cast<int>(deadMiner.pose.action), static_cast<int>(ActorAction::Dead));
+
+    EntityId lastExistingId = 0;
+    const auto updateLastId = [&lastExistingId](EntityId id) { lastExistingId = std::max(lastExistingId, id); };
+    for (const EnemyState &enemy : session.state()->enemies) {
+        updateLastId(enemy.id);
+    }
+    for (const AttackView &attack : session.state()->attacks) {
+        updateLastId(attack.id);
+    }
+    for (const EffectView &effect : session.state()->effects) {
+        updateLastId(effect.id);
+    }
+    for (const DropState &drop : session.state()->drops) {
+        updateLastId(drop.id);
+    }
+    for (const ObstacleState &obstacle : session.state()->obstacles) {
+        updateLastId(obstacle.id);
+    }
+
+    InputFrame approach;
+    approach.heldActions.insert(InputAction::MoveRight);
+    for (int step = 0; step < 12; ++step) {
+        nowMs += 30;
+        QVERIFY2(runSessionStep(session, approach, nowMs, &error), qPrintable(error));
+    }
+    QCOMPARE(session.state()->player.pose.worldPosition, QPointF(1696.0, 1200.0));
+
+    for (int step = 0; step < 100; ++step) {
+        nowMs += 30;
+        QVERIFY2(runSessionStep(session, InputFrame{}, nowMs, &error), qPrintable(error));
+        QCOMPARE(session.state()->player.pose.worldPosition, QPointF(1696.0, 1200.0));
+        QVERIFY(std::none_of(session.state()->attacks.cbegin(), session.state()->attacks.cend(),
+                             [lastExistingId](const AttackView &attack) {
+                                 return attack.kind == AttackKind::MinerBullet && attack.id > lastExistingId;
+                             }));
+    }
 }
 
 void GameSessionTest::stageTransitionDoesNotRegenerateAfterBossPhase() {
