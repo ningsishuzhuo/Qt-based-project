@@ -106,8 +106,14 @@ bool runSessionStep(GameSession &session, const InputFrame &input, qint64 nowMs,
 EnemyState findEnemy(const GameState &state, EnemyKind kind);
 InputEvent attackEvent(InputEventKind kind, quint64 sequence, QPointF logicalPosition, bool insideViewport);
 
-bool chargeMoonRainAtEnemy(GameSession &session, EnemyKind targetKind, qint64 &nowMs, quint64 &eventSequence,
-                           QString *error) {
+bool chargeMoonRainAtEnemyForDuration(GameSession &session, EnemyKind targetKind, qint64 durationMs, qint64 &nowMs,
+                                      quint64 &eventSequence, QString *error) {
+    if (durationMs < 30 || durationMs % 30 != 0) {
+        if (error) {
+            *error = QStringLiteral("Moon Rain test duration must be a positive multiple of 30 ms.");
+        }
+        return false;
+    }
     const auto currentTarget = [&session, targetKind]() {
         const EnemyState target = findEnemy(*session.state(), targetKind);
         return target.pose.worldPosition - session.state()->camera.worldTopLeft;
@@ -118,7 +124,7 @@ bool chargeMoonRainAtEnemy(GameSession &session, EnemyKind targetKind, qint64 &n
     if (!runSessionStep(session, press, nowMs, error)) {
         return false;
     }
-    for (int elapsed = 30; elapsed < 2520; elapsed += 30) {
+    for (qint64 elapsed = 30; elapsed < durationMs; elapsed += 30) {
         nowMs += 30;
         InputFrame held;
         held.heldActions.insert(InputAction::Attack);
@@ -130,6 +136,11 @@ bool chargeMoonRainAtEnemy(GameSession &session, EnemyKind targetKind, qint64 &n
     InputFrame release;
     release.events.push_back(attackEvent(InputEventKind::Released, eventSequence++, currentTarget(), true));
     return runSessionStep(session, release, nowMs, error);
+}
+
+bool chargeMoonRainAtEnemy(GameSession &session, EnemyKind targetKind, qint64 &nowMs, quint64 &eventSequence,
+                           QString *error) {
+    return chargeMoonRainAtEnemyForDuration(session, targetKind, 2520, nowMs, eventSequence, error);
 }
 
 bool chargeMoonRainAtBoss(GameSession &session, qint64 &nowMs, quint64 &eventSequence, QString *error) {
@@ -178,6 +189,41 @@ bool startBossSession(GameSession &session, const LevelDefinition &level, QPoint
     return session.applyStage(bossStage, 0, error);
 }
 
+bool startEmpoweredShockwaveScenario(GameSession &session, qint64 &nowMs, QString *error) {
+    const LevelDefinition level = combatLevel(0, 1, false);
+    if (!startCombatSession(session, level, {{EnemyKind::SnowApe, EnemyTier::Elite, QPointF(1710.0, 1200.0)}}, error,
+                            13)) {
+        return false;
+    }
+    quint64 eventSequence = 1;
+    if (!chargeMoonRainAtEnemyForDuration(session, EnemyKind::SnowApe, 1500, nowMs, eventSequence, error)) {
+        return false;
+    }
+    const EnemyState ape = findEnemy(*session.state(), EnemyKind::SnowApe);
+    if (ape.hp != 4 || !ape.breakStateActive) {
+        if (error) {
+            *error = QStringLiteral("The fixed Moon Rain charge did not break the elite Snow Ape.");
+        }
+        return false;
+    }
+    for (int step = 0; step < 300; ++step) {
+        nowMs += 30;
+        if (!runSessionStep(session, InputFrame{}, nowMs, error)) {
+            return false;
+        }
+        const auto wave =
+            std::find_if(session.state()->effects.cbegin(), session.state()->effects.cend(),
+                         [](const EffectView &effect) { return effect.kind == EffectKind::EmpoweredShockwave; });
+        if (wave != session.state()->effects.cend()) {
+            return wave->phase == EffectPhase::Telegraph;
+        }
+    }
+    if (error) {
+        *error = QStringLiteral("The broken elite Snow Ape did not emit an empowered shockwave.");
+    }
+    return false;
+}
+
 EnemyState findEnemy(const GameState &state, EnemyKind kind) {
     const auto found = std::find_if(state.enemies.cbegin(), state.enemies.cend(),
                                     [kind](const EnemyState &enemy) { return enemy.kind == kind; });
@@ -221,7 +267,10 @@ class GameSessionTest final : public QObject {
     void readOnlyStateQueriesDoNotDependOnRedrawFrequency();
     void minerProjectileHitsAndMissesAtFixedTimes();
     void snowApeShockwaveHitsAndMissesAtFixedTimes();
+    void empoweredShockwaveHitsAtFixedTimes();
+    void empoweredShockwaveMissesAtFixedTimes();
     void bossSpikeRowHitsAndMissesAtFixedTimes();
+    void bossSpikeTelegraphDoesNotDamageBeforeActive();
     void bossCrossRingSpawnsConfiguredProjectiles();
     void bossCrossSpiralEmitsFourProjectileBursts();
     void enemyDeathDropsCanBePickedUp();
@@ -1015,6 +1064,79 @@ void GameSessionTest::snowApeShockwaveHitsAndMissesAtFixedTimes() {
     QCOMPARE(missSession.state()->player.hp, missSession.state()->player.maxHp);
 }
 
+void GameSessionTest::empoweredShockwaveHitsAtFixedTimes() {
+    GameSession session;
+    QString error;
+    qint64 nowMs = 0;
+    QVERIFY2(startEmpoweredShockwaveScenario(session, nowMs, &error), qPrintable(error));
+
+    const auto initialWave =
+        std::find_if(session.state()->effects.cbegin(), session.state()->effects.cend(),
+                     [](const EffectView &effect) { return effect.kind == EffectKind::EmpoweredShockwave; });
+    QVERIFY(initialWave != session.state()->effects.cend());
+    QCOMPARE(static_cast<int>(initialWave->phase), static_cast<int>(EffectPhase::Telegraph));
+    const EntityId waveId = initialWave->id;
+    const int hpBeforeWave = session.state()->player.hp;
+    const int armorBeforeWave = session.state()->player.armor;
+
+    bool hit = false;
+    for (int step = 0; step < 40 && !hit; ++step) {
+        const auto waveBeforeStep = std::find_if(session.state()->effects.cbegin(), session.state()->effects.cend(),
+                                                 [waveId](const EffectView &effect) { return effect.id == waveId; });
+        QVERIFY(waveBeforeStep != session.state()->effects.cend());
+        const qreal radiusBeforeStep = waveBeforeStep->radius;
+        const int hpBeforeStep = session.state()->player.hp;
+        const int armorBeforeStep = session.state()->player.armor;
+
+        nowMs += 30;
+        QVERIFY2(runSessionStep(session, InputFrame{}, nowMs, &error), qPrintable(error));
+        const auto wave = std::find_if(session.state()->effects.cbegin(), session.state()->effects.cend(),
+                                       [waveId](const EffectView &effect) { return effect.id == waveId; });
+        const bool damaged =
+            session.state()->player.hp < hpBeforeStep || session.state()->player.armor < armorBeforeStep;
+        if (damaged) {
+            QVERIFY(wave != session.state()->effects.cend());
+            QCOMPARE(static_cast<int>(wave->phase), static_cast<int>(EffectPhase::Active));
+            const QPointF delta = session.state()->player.pose.worldPosition - wave->worldPosition;
+            const qreal distance = std::hypot(delta.x(), delta.y());
+            QVERIFY(distance >= std::max(0.0, radiusBeforeStep - 20.0));
+            QVERIFY(distance <= wave->radius + 20.0);
+        } else if (wave != session.state()->effects.cend() && wave->phase == EffectPhase::Telegraph) {
+            QCOMPARE(session.state()->player.hp, hpBeforeWave);
+            QCOMPARE(session.state()->player.armor, armorBeforeWave);
+        }
+        hit = damaged;
+    }
+    QVERIFY(hit);
+}
+
+void GameSessionTest::empoweredShockwaveMissesAtFixedTimes() {
+    GameSession session;
+    QString error;
+    qint64 nowMs = 0;
+    QVERIFY2(startEmpoweredShockwaveScenario(session, nowMs, &error), qPrintable(error));
+
+    const auto initialWave =
+        std::find_if(session.state()->effects.cbegin(), session.state()->effects.cend(),
+                     [](const EffectView &effect) { return effect.kind == EffectKind::EmpoweredShockwave; });
+    QVERIFY(initialWave != session.state()->effects.cend());
+    QCOMPARE(static_cast<int>(initialWave->phase), static_cast<int>(EffectPhase::Telegraph));
+    const EntityId waveId = initialWave->id;
+    const int hpBeforeWave = session.state()->player.hp;
+    const int armorBeforeWave = session.state()->player.armor;
+    InputFrame evade;
+    evade.heldActions.insert(InputAction::MoveUp);
+
+    for (int step = 0; step < 40; ++step) {
+        nowMs += 30;
+        QVERIFY2(runSessionStep(session, evade, nowMs, &error), qPrintable(error));
+    }
+    QVERIFY(std::none_of(session.state()->effects.cbegin(), session.state()->effects.cend(),
+                         [waveId](const EffectView &effect) { return effect.id == waveId; }));
+    QCOMPARE(session.state()->player.hp, hpBeforeWave);
+    QCOMPARE(session.state()->player.armor, armorBeforeWave);
+}
+
 void GameSessionTest::bossSpikeRowHitsAndMissesAtFixedTimes() {
     const LevelDefinition level = combatLevel(1, 0, true);
     QString error;
@@ -1071,6 +1193,65 @@ void GameSessionTest::bossSpikeRowHitsAndMissesAtFixedTimes() {
     }
     QCOMPARE(missSession.state()->player.armor, missSession.state()->player.maxArmor);
     QCOMPARE(missSession.state()->player.hp, missSession.state()->player.maxHp);
+}
+
+void GameSessionTest::bossSpikeTelegraphDoesNotDamageBeforeActive() {
+    const LevelDefinition level = combatLevel(1, 0, true);
+    QString error;
+    GameSession session;
+    QVERIFY2(startBossSession(session, level, QPointF(1600.0, 1080.0), &error, 2), qPrintable(error));
+
+    qint64 nowMs = 30;
+    bool verified = false;
+    for (; nowMs <= 30000; nowMs += 30) {
+        const int hpBeforeStep = session.state()->player.hp;
+        const int armorBeforeStep = session.state()->player.armor;
+        QVERIFY2(runSessionStep(session, InputFrame{}, nowMs, &error), qPrintable(error));
+        const auto row = std::find_if(session.state()->effects.cbegin(), session.state()->effects.cend(),
+                                      [](const EffectView &effect) { return effect.kind == EffectKind::IceSpikeRow; });
+        if (row == session.state()->effects.cend()) {
+            continue;
+        }
+
+        const QPointF relative = session.state()->player.pose.worldPosition - row->worldPosition;
+        const qreal projection = relative.x() * row->direction.x() + relative.y() * row->direction.y();
+        const qreal revealedLength = std::min(row->worldSize.width(), static_cast<qreal>(row->revealedCount) * 86.0);
+        const QPointF nearest = row->worldPosition + row->direction * std::clamp(projection, 0.0, revealedLength);
+        const QPointF distance = session.state()->player.pose.worldPosition - nearest;
+        const qreal distanceSquared = distance.x() * distance.x() + distance.y() * distance.y();
+        QVERIFY2(distanceSquared <= 34.0 * 34.0,
+                 qPrintable(QStringLiteral("Fixed seed did not place the player in the telegraph segment: %1 px")
+                                .arg(std::sqrt(distanceSquared))));
+
+        QCOMPARE(static_cast<int>(row->phase), static_cast<int>(EffectPhase::Telegraph));
+        QCOMPARE(session.state()->player.hp, hpBeforeStep);
+        QCOMPARE(session.state()->player.armor, armorBeforeStep);
+
+        const EntityId rowId = row->id;
+        const int hpBeforeActive = session.state()->player.hp;
+        const int armorBeforeActive = session.state()->player.armor;
+        for (int telegraphStep = 0; telegraphStep < 2; ++telegraphStep) {
+            nowMs += 30;
+            QVERIFY2(runSessionStep(session, InputFrame{}, nowMs, &error), qPrintable(error));
+            const auto currentRow = std::find_if(session.state()->effects.cbegin(), session.state()->effects.cend(),
+                                                 [rowId](const EffectView &effect) { return effect.id == rowId; });
+            QVERIFY(currentRow != session.state()->effects.cend());
+            QCOMPARE(static_cast<int>(currentRow->phase), static_cast<int>(EffectPhase::Telegraph));
+            QCOMPARE(session.state()->player.hp, hpBeforeActive);
+            QCOMPARE(session.state()->player.armor, armorBeforeActive);
+        }
+
+        nowMs += 30;
+        QVERIFY2(runSessionStep(session, InputFrame{}, nowMs, &error), qPrintable(error));
+        const auto activeRow = std::find_if(session.state()->effects.cbegin(), session.state()->effects.cend(),
+                                            [rowId](const EffectView &effect) { return effect.id == rowId; });
+        QVERIFY(activeRow != session.state()->effects.cend());
+        QCOMPARE(static_cast<int>(activeRow->phase), static_cast<int>(EffectPhase::Active));
+        QVERIFY(session.state()->player.hp < hpBeforeActive || session.state()->player.armor < armorBeforeActive);
+        verified = true;
+        break;
+    }
+    QVERIFY(verified);
 }
 
 void GameSessionTest::bossCrossRingSpawnsConfiguredProjectiles() {

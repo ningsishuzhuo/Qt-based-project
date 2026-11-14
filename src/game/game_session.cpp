@@ -1653,7 +1653,7 @@ void updateEnemyHazards(GameState &state, std::vector<EffectRuntime> &effectRunt
                     effect.endsAtMs = saturatingAdd(nowMs, kBossSpikeRowHoldMs);
                 }
             }
-            if (!runtime->hitPlayer && state.player.hp > 0) {
+            if (effect.phase == EffectPhase::Active && !runtime->hitPlayer && state.player.hp > 0) {
                 const qreal revealedLength =
                     std::min(effect.worldSize.width(), static_cast<qreal>(effect.revealedCount) * kBossSpikeSpacing);
                 const QPointF relative = state.player.pose.worldPosition - effect.worldPosition;
