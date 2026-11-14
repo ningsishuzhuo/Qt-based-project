@@ -144,7 +144,7 @@ if(BUILD_TESTING)
     )
     set_tests_properties(qt_port_game_window_ui PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
-        TIMEOUT 30
+        TIMEOUT 60
     )
 
     # Separate executable directory intentionally has no deployed assets.

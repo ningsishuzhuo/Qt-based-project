@@ -130,7 +130,7 @@ resize 计算等比缩放和居中留白。绘制应用 logicalToWindow，鼠标
 | ActorPose.worldPosition、playerSpawn、EnemySpawn.worldPosition | 玩家/敌人逻辑身体的中心，碰撞与移动使用该中心，素材的透明留白和脚底偏移由 B 按原版计算 |
 | AttackView.worldPosition、DropState.worldPosition | 攻击/掉落物中心，碰撞半径由 D 按种类保存 |
 | ObstacleDefinition.worldPosition、size | 显示矩形中心与未旋转的宽高，左上角为 position-size/2；实体碰撞范围由 D 沿用原版按种类缩放和偏移 |
-| EffectView.worldPosition、worldSize | 效果中心与未旋转宽高；线形/行列效果以覆盖范围中心定位，方向沿 direction 延伸 |
+| EffectView.worldPosition、worldSize | 效果中心与未旋转宽高；线形/行列效果通常以覆盖范围中心定位。IceSpikeRow 是例外：worldPosition 为冰刺行起点，direction 为延伸方向，worldSize.width() 为最大延伸长度，worldSize.height() 为冰刺间距，revealedCount 为当前已展开的冰刺数量；Telegraph 阶段仅预警，不造成伤害，进入 Active 后才可命中 |
 | EffectView.targetWorldPosition、direction、radius | 目标中心、单位方向向量和半径；无方向的效果 direction=(0,0)，radius 以逻辑像素计 |
 | CameraState.worldTopLeft、worldBounds、playableBounds | 摄像机左上角，地图和可玩区域使用 QRectF 左上角与宽高 |
 
@@ -201,13 +201,13 @@ GameState 最低公开字段如下。D 在内部持有可写实例，A/B/C 从 c
 | ActorPose | QPointF worldPosition，bool faceRight，ActorAction action，qint64 actionStartedAtMs |
 | ActorAction | 枚举 Idle、Walk、Dash、Charge、Cast、AttackWindup、Attack、Slam、Roar、Jump、Dead |
 | PlayerState | CharacterId character，ActorPose pose，int hp/maxHp/armor/maxArmor/maxEnergy，float energy，qint64 ultimateReadyAtMs/dashReadyAtMs，bool charging/ultimateActive，optional<qint64> chargeStartedAtMs/ultimateEndsAtMs |
-| EnemyState | EntityId id，EnemyKind kind，EnemyTier tier，ActorPose pose，int hp/maxHp，bool alive/visible。visible 由 D 按统一视野与数量配额计算 |
-| AttackView | EntityId id，AttackKind kind，QPointF worldPosition，qreal angleDegrees，qint64 startedAtMs |
+| EnemyState | EntityId id，EnemyKind kind，EnemyTier tier，ActorPose pose，int hp/maxHp，bool alive/visible，bool breakStateActive（雪猿破防状态，供状态读取方展示）。visible 由 D 按统一视野与数量配额计算 |
+| AttackView | EntityId id，AttackKind kind，QPointF worldPosition/worldVelocity，qreal angleDegrees，qint64 startedAtMs/hitArmedAtMs，int damage。worldVelocity 为每个 30ms 逻辑步的世界位移；hitArmedAtMs 为允许命中的逻辑时间；damage 单位为生命点，攻击已消费后为 0 |
 | AttackKind | 枚举 PlayerBullet、LoveBullet、SunSwordQi、MinerBullet、BossCrossBullet |
 | EffectView | EntityId id，EffectKind kind，EffectPhase phase，QPointF worldPosition/targetWorldPosition/direction，QSizeF worldSize，qreal radius/angleDegrees/opacity，qint64 startedAtMs/endsAtMs，int revealedCount，optional<ActorPose> actorPose。残影使用生成时的 actorPose |
 | EffectKind | 枚举 DashAfterimage、SunSlash、SunCriticalHalo、SunShield、MoonCharge、MoonRain、MoonFireball、MoonWave、MoonCage、LoveRecover、LovePurify、Shockwave、EmpoweredShockwave、IceSpikeRow、ArmorBreak |
 | EffectPhase | 枚举 Telegraph、Active、Fading，由 D 给出当前表现阶段 |
-| DropState | EntityId id，DropKind kind，QPointF worldPosition，bool active。DropKind 为 Energy、RecoverPotion、EnergyPotion、LifePotion |
+| DropState | EntityId id，DropKind kind，QPointF worldPosition/worldVelocity，int value/settleStepsRemaining，bool active。worldVelocity 为每个 30ms 逻辑步的世界位移；settleStepsRemaining 为剩余抛掷衰减步数；value 仅用于 Energy 掉落，单位为能量点。DropKind 为 Energy、RecoverPotion、EnergyPotion、LifePotion |
 | ObstacleState | EntityId id，ObstacleDefinition definition，int hp，bool destroyed，供碰撞和绘图共用 |
 
 energy 的单位为能量点，与 maxEnergy 同尺度。maxEnergy 为角色定义中的正整数，energy 为有限 float，范围为 [0, maxEnergy]，初始化为 float(maxEnergy)。D 保留单精度小数参与耗能和恢复，每次修改后钳制范围，不逐步取整。B 的 HUD 比例使用 energy/maxEnergy，显示取整不回写逻辑。数值文字的原版取整方式待 B 核对确认。
