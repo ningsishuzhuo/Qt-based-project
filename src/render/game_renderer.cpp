@@ -163,16 +163,17 @@ GameRenderer::GameRenderer(AssetStore& assets) : m_assets(assets) {}
 bool GameRenderer::prepare(CharacterId character,
                            const LevelDefinition& level,
                            QString* error) {
-    if (character != CharacterId::Moon || level.id != LevelId::IcefieldMinimal) {
+    if (character != CharacterId::Moon ||
+        (level.id != LevelId::IcefieldMinimal && level.id != LevelId::Icefield)) {
         if (error) {
-            *error = QStringLiteral("B-02 only supports Moon / IcefieldMinimal");
+            *error = QStringLiteral("B-03 supports Moon / Icefield or IcefieldMinimal");
         }
         return false;
     }
     if (level.worldBounds.isEmpty() || level.playableBounds.isEmpty() ||
         !level.worldBounds.contains(level.playableBounds)) {
         if (error) {
-            *error = QStringLiteral("IcefieldMinimal has invalid map boundaries");
+            *error = QStringLiteral("Icefield has invalid map boundaries");
         }
         return false;
     }
@@ -222,16 +223,33 @@ bool GameRenderer::prepare(CharacterId character,
         return false;
     }
 
-    // B-03 resources are optional until the corresponding D-03 states appear:
-    // missing later-stage art must not break the already playable B-02 level.
+    // Preserve the B-02 minimal level's existing optional-asset behavior.
+    // The full Icefield level must be render-ready for A-05: assets belonging
+    // to enabled wave phases, Moon effects, drops and HUD are mandatory.
+    const bool fullIcefield = level.id == LevelId::Icefield;
+    const bool needsElite = fullIcefield && level.wave.eliteEnemyCount > 0;
+    const bool needsBoss = fullIcefield && level.wave.bossEnabled;
     auto optionalImage = [&](const QString& path, const QImage*& target) {
         target = m_assets.loadImage(path, Transparency::BlackKey);
     };
     auto optionalGif = [&](const QString& path, const GifClip*& target) {
         target = m_assets.loadGif(path);
     };
-    auto optionalHud = [&](const QString& path, const QImage*& target) {
-        target = m_assets.loadImage(path, Transparency::Alpha);
+    auto imageForStage = [&](const QString& path, const QImage*& target,
+                             bool required, Transparency mode = Transparency::BlackKey) {
+        if (required) {
+            return requireImage(path, mode, target);
+        }
+        target = m_assets.loadImage(path, mode);
+        return true;
+    };
+    auto gifForStage = [&](const QString& path, const GifClip*& target,
+                           bool required) {
+        if (required) {
+            return requireGif(path, target);
+        }
+        optionalGif(path, target);
+        return true;
     };
 
     candidate.entities.enemies[0] = {candidate.minerIdle, candidate.minerWalk,
@@ -239,46 +257,72 @@ bool GameRenderer::prepare(CharacterId character,
     candidate.entities.moonIdle = candidate.moonIdle;
     candidate.entities.moonWalk = candidate.moonWalk;
     auto& ape = candidate.entities.enemies[1];
-    optionalGif(QStringLiteral("character/冰原/大雪猿/大雪猿待机.gif"), ape.idle);
-    optionalGif(QStringLiteral("character/冰原/大雪猿/大雪猿行走.gif"), ape.walk);
-    optionalImage(QStringLiteral("character/冰原/大雪猿/大雪猿死亡.png"), ape.death);
+    if (!gifForStage(QStringLiteral("character/冰原/大雪猿/大雪猿待机.gif"), ape.idle, needsElite) ||
+        !gifForStage(QStringLiteral("character/冰原/大雪猿/大雪猿行走.gif"), ape.walk, needsElite) ||
+        !imageForStage(QStringLiteral("character/冰原/大雪猿/大雪猿死亡.png"), ape.death, needsElite)) {
+        return false;
+    }
     ape.drawSize = 128.0;
 
     auto& boss = candidate.entities.enemies[2];
-    optionalGif(QStringLiteral("character/冰原/雪山大猿王/雪山大猿王待机.gif"), boss.idle);
-    optionalGif(QStringLiteral("character/冰原/雪山大猿王/雪山大猿王行走.gif"), boss.walk);
-    optionalGif(QStringLiteral("character/冰原/雪山大猿王/雪山大猿王怒吼.gif"), boss.roar);
-    optionalGif(QStringLiteral("character/冰原/雪山大猿王/雪山大猿王跳.gif"), boss.jump);
-    optionalImage(QStringLiteral("character/冰原/雪山大猿王/雪山大猿王死亡.png"), boss.death);
+    if (!gifForStage(QStringLiteral("character/冰原/雪山大猿王/雪山大猿王待机.gif"), boss.idle, needsBoss) ||
+        !gifForStage(QStringLiteral("character/冰原/雪山大猿王/雪山大猿王行走.gif"), boss.walk, needsBoss) ||
+        !gifForStage(QStringLiteral("character/冰原/雪山大猿王/雪山大猿王怒吼.gif"), boss.roar, needsBoss) ||
+        !gifForStage(QStringLiteral("character/冰原/雪山大猿王/雪山大猿王跳.gif"), boss.jump, needsBoss) ||
+        !imageForStage(QStringLiteral("character/冰原/雪山大猿王/雪山大猿王死亡.png"), boss.death, needsBoss)) {
+        return false;
+    }
     boss.drawSize = 180.0;
-    optionalGif(QStringLiteral("state/破防.gif"), candidate.entities.eliteBreak);
+    if (!gifForStage(QStringLiteral("state/破防.gif"), candidate.entities.eliteBreak, needsElite)) {
+        return false;
+    }
 
     candidate.entities.playerBullet = candidate.playerBullet;
     candidate.entities.minerBullet = candidate.minerBullet;
     optionalImage(QStringLiteral("character/爱神/矩形子弹-黄.png"), candidate.entities.loveBullet);
     optionalImage(QStringLiteral("character/太阳神/太阳神剑气.png"), candidate.entities.sunSwordQi);
-    optionalImage(QStringLiteral("character/冰原/雪山大猿王/十字形子弹-敌方.png"),
-                  candidate.entities.bossBullet);
-    optionalImage(QStringLiteral("character/冰原/雪山大猿王/冰刺.png"), candidate.entities.iceSpike);
+    if (!imageForStage(QStringLiteral("character/冰原/雪山大猿王/十字形子弹-敌方.png"),
+                       candidate.entities.bossBullet, needsBoss) ||
+        !imageForStage(QStringLiteral("character/冰原/雪山大猿王/冰刺.png"),
+                       candidate.entities.iceSpike, needsBoss)) {
+        return false;
+    }
 
-    optionalImage(QStringLiteral("state/status bar/能量.png"), candidate.entities.drops[0]);
-    optionalImage(QStringLiteral("state/water/恢复药水.png"), candidate.entities.drops[1]);
-    optionalImage(QStringLiteral("state/water/能量药水.png"), candidate.entities.drops[2]);
-    optionalImage(QStringLiteral("state/water/生命药水.png"), candidate.entities.drops[3]);
+    if (!imageForStage(QStringLiteral("state/status bar/能量.png"),
+                       candidate.entities.drops[0], fullIcefield) ||
+        !imageForStage(QStringLiteral("state/water/恢复药水.png"),
+                       candidate.entities.drops[1], fullIcefield) ||
+        !imageForStage(QStringLiteral("state/water/能量药水.png"),
+                       candidate.entities.drops[2], fullIcefield) ||
+        !imageForStage(QStringLiteral("state/water/生命药水.png"),
+                       candidate.entities.drops[3], fullIcefield)) {
+        return false;
+    }
 
-    optionalImage(QStringLiteral("character/月神/月神火球.png"), candidate.entities.moonFireball);
-    optionalImage(QStringLiteral("character/月神/月神能量波.png"), candidate.entities.moonWave);
-    optionalImage(QStringLiteral("character/月神/月神魔法囚笼.png"), candidate.entities.moonCage);
+    if (!imageForStage(QStringLiteral("character/月神/月神火球.png"),
+                       candidate.entities.moonFireball, fullIcefield) ||
+        !imageForStage(QStringLiteral("character/月神/月神能量波.png"),
+                       candidate.entities.moonWave, fullIcefield) ||
+        !imageForStage(QStringLiteral("character/月神/月神魔法囚笼.png"),
+                       candidate.entities.moonCage, fullIcefield)) {
+        return false;
+    }
     optionalGif(QStringLiteral("character/太阳神/阿波罗挥砍.gif"), candidate.entities.sunSlash);
     optionalImage(QStringLiteral("character/太阳神/太阳神能量护盾.png"), candidate.entities.sunShield);
     optionalImage(QStringLiteral("character/太阳神/太阳神暴击光环.png"), candidate.entities.sunHalo);
     optionalImage(QStringLiteral("character/爱神/爱神恢复法阵.png"), candidate.entities.loveRecover);
     optionalImage(QStringLiteral("character/爱神/爱神净化法阵.png"), candidate.entities.lovePurify);
 
-    optionalHud(QStringLiteral("state/status bar/生命值.png"), candidate.hud.healthIcon);
-    optionalHud(QStringLiteral("state/status bar/护甲.png"), candidate.hud.armorIcon);
-    optionalHud(QStringLiteral("state/status bar/能量.png"), candidate.hud.energyIcon);
-    optionalHud(QStringLiteral("character/月神/月神魔法弓.png"), candidate.hud.ultimateIcon);
+    if (!imageForStage(QStringLiteral("state/status bar/生命值.png"),
+                       candidate.hud.healthIcon, fullIcefield, Transparency::Alpha) ||
+        !imageForStage(QStringLiteral("state/status bar/护甲.png"),
+                       candidate.hud.armorIcon, fullIcefield, Transparency::Alpha) ||
+        !imageForStage(QStringLiteral("state/status bar/能量.png"),
+                       candidate.hud.energyIcon, fullIcefield, Transparency::Alpha) ||
+        !imageForStage(QStringLiteral("character/月神/月神魔法弓.png"),
+                       candidate.hud.ultimateIcon, fullIcefield, Transparency::Alpha)) {
+        return false;
+    }
 
     for (const ObstacleDefinition& obstacle : level.obstacles) {
         const ObstacleKind kind = obstacle.kind;

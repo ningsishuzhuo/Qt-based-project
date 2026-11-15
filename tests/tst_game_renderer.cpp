@@ -2,16 +2,22 @@
 #include "game/game_session.h"
 #include "game/level/level_controller.h"
 #include "platform/input_state.h"
+#include "platform/resource_paths.h"
 #include "render/asset_store.h"
 #include "render/game_renderer.h"
 #include "render/minimap_renderer.h"
+#include "render/world_entity_renderer.h"
 #include "platform/viewport_transform.h"
 
 #include <QColor>
 #include <QDebug>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QImage>
 #include <QPainter>
+#include <QStringList>
+#include <QTemporaryDir>
 #include <QtTest/QtTest>
 
 #include <algorithm>
@@ -169,6 +175,72 @@ int changedPixelCount(const QImage& left, const QImage& right) {
 QString previewPath(const QString& fileName) {
     return QDir::current().filePath(fileName);
 }
+
+// Only the resources needed by the full Moon + Icefield renderer. The
+// incomplete fixture below intentionally excludes exactly one boss PNG, not
+// unrelated menu/audio assets and not the already playable minimal assets.
+QStringList fullIcefieldRequiredPaths() {
+    return {
+        QStringLiteral("character/月神/月神.gif"),
+        QStringLiteral("character/月神/月神行走.gif"),
+        QStringLiteral("character/月神/月神死亡.png"),
+        QStringLiteral("character/冰原/矿工/精英矿工待机.gif"),
+        QStringLiteral("character/冰原/矿工/精英矿工行走.gif"),
+        QStringLiteral("character/冰原/矿工/精英矿工死亡.png"),
+        QStringLiteral("character/爱神/粒子.png"),
+        QStringLiteral("character/冰原/矿工/矩形子弹_蓝.png"),
+        QStringLiteral("character/冰原/item/冰原墙壁.png"),
+        QStringLiteral("character/月神/月神瞄准圈.png"),
+        QStringLiteral("character/月神/月神箭雨.png"),
+        QStringLiteral("character/冰原/大雪猿/大雪猿待机.gif"),
+        QStringLiteral("character/冰原/大雪猿/大雪猿行走.gif"),
+        QStringLiteral("character/冰原/大雪猿/大雪猿死亡.png"),
+        QStringLiteral("state/破防.gif"),
+        QStringLiteral("character/冰原/雪山大猿王/雪山大猿王待机.gif"),
+        QStringLiteral("character/冰原/雪山大猿王/雪山大猿王行走.gif"),
+        QStringLiteral("character/冰原/雪山大猿王/雪山大猿王怒吼.gif"),
+        QStringLiteral("character/冰原/雪山大猿王/雪山大猿王跳.gif"),
+        QStringLiteral("character/冰原/雪山大猿王/雪山大猿王死亡.png"),
+        QStringLiteral("character/冰原/雪山大猿王/十字形子弹-敌方.png"),
+        QStringLiteral("character/冰原/雪山大猿王/冰刺.png"),
+        QStringLiteral("state/status bar/能量.png"),
+        QStringLiteral("state/water/恢复药水.png"),
+        QStringLiteral("state/water/能量药水.png"),
+        QStringLiteral("state/water/生命药水.png"),
+        QStringLiteral("character/月神/月神火球.png"),
+        QStringLiteral("character/月神/月神能量波.png"),
+        QStringLiteral("character/月神/月神魔法囚笼.png"),
+        QStringLiteral("state/status bar/生命值.png"),
+        QStringLiteral("state/status bar/护甲.png"),
+        QStringLiteral("character/月神/月神魔法弓.png"),
+        QStringLiteral("character/冰原/item/冰原大石头.png"),
+        QStringLiteral("character/冰原/item/冰原矿车.png"),
+        QStringLiteral("character/冰原/item/冰原损坏的矿车.png"),
+        QStringLiteral("character/冰原/item/冰原矿石墙壁.png"),
+        QStringLiteral("character/冰原/item/冰原铁轨.png"),
+        QStringLiteral("character/冰原/item/冰原箱子.png"),
+        QStringLiteral("character/冰原/item/火炬.gif")
+    };
+}
+
+bool copyAssetsExcept(const QString& destinationRoot,
+                      const QString& excludedPath,
+                      QString* error) {
+    for (const QString& relativePath : fullIcefieldRequiredPaths()) {
+        if (relativePath == excludedPath) continue;
+        const QString source = ResourcePaths::file(relativePath);
+        const QString destination = QDir(destinationRoot).filePath(relativePath);
+        if (!QDir().mkpath(QFileInfo(destination).absolutePath()) ||
+            !QFile::copy(source, destination)) {
+            if (error) {
+                *error = QStringLiteral("Cannot prepare test asset %1 -> %2")
+                             .arg(source, destination);
+            }
+            return false;
+        }
+    }
+    return true;
+}
 } // namespace
 
 class GameRendererTest final : public QObject {
@@ -182,6 +254,9 @@ private slots:
     void minimapMatchesOriginalCameraIndependence();
     void shockwaveRenderDoesNotChangeCombatState();
     void eliteBossProjectilesSpikesDropsRenderReadOnly();
+    void fullIcefieldPrepareSucceeds();
+    void missingFullIcefieldAssetPreservesPreviousScene();
+    void iceSpikeExpansionMatchesOriginalEndpoints();
 };
 
 void GameRendererTest::minimalSnapshotDrawAndRepeat() {
@@ -649,6 +724,110 @@ void GameRendererTest::failedPrepareKeepsPreviouslyPreparedScene() {
     renderer.reset();
     QVERIFY2(renderToImage(renderer, state) == before,
              "reset() lost cross-game prepared assets");
+}
+
+void GameRendererTest::fullIcefieldPrepareSucceeds() {
+    LevelController levels;
+    const LevelDefinition* level = levels.definition(LevelId::Icefield);
+    QVERIFY(level);
+    QVERIFY(level->id == LevelId::Icefield);
+    QVERIFY(level->wave.bossEnabled);
+    QVERIFY(level->wave.eliteEnemyCount > 0);
+    QVERIFY(!level->obstacles.empty());
+
+    AssetStore assets;
+    GameRenderer renderer(assets);
+    QString error;
+    QVERIFY2(renderer.prepare(CharacterId::Moon, *level, &error),
+             qPrintable(error));
+    QVERIFY(error.isEmpty());
+
+    GameState state = sampleSnapshot(*level);
+    state.levelId = LevelId::Icefield;
+    state.obstacles.clear();
+    for (const ObstacleDefinition& definition : level->obstacles) {
+        ObstacleState obstacle;
+        obstacle.definition = definition;
+        obstacle.id = static_cast<EntityId>(state.obstacles.size() + 1);
+        state.obstacles.push_back(obstacle);
+    }
+    const auto originalObstacleCount = state.obstacles.size();
+    const QImage first = renderToImage(renderer, state);
+    QCOMPARE(renderToImage(renderer, state), first);
+    QVERIFY(first.pixelColor(400, 300) != QColor(32, 36, 48));
+    QCOMPARE(state.obstacles.size(), originalObstacleCount);
+}
+
+void GameRendererTest::missingFullIcefieldAssetPreservesPreviousScene() {
+    LevelController levels;
+    const LevelDefinition* full = levels.definition(LevelId::Icefield);
+    const LevelDefinition* minimal = levels.definition(LevelId::IcefieldMinimal);
+    QVERIFY(full);
+    QVERIFY(minimal);
+
+    const QString missing =
+        QStringLiteral("character/冰原/雪山大猿王/冰刺.png");
+    QTemporaryDir incompleteAssets;
+    QVERIFY(incompleteAssets.isValid());
+    QString fixtureError;
+    QVERIFY2(copyAssetsExcept(incompleteAssets.path(), missing, &fixtureError),
+             qPrintable(fixtureError));
+    QVERIFY(!QFileInfo::exists(QDir(incompleteAssets.path()).filePath(missing)));
+
+    AssetStore assets(incompleteAssets.path());
+    GameRenderer renderer(assets);
+    QString error;
+    QVERIFY2(renderer.prepare(CharacterId::Moon, *minimal, &error),
+             qPrintable(error));
+    const GameState oldState = sampleSnapshot(*minimal);
+    const QImage before = renderToImage(renderer, oldState);
+
+    QVERIFY(!renderer.prepare(CharacterId::Moon, *full, &error));
+    QVERIFY2(error.contains(missing), qPrintable(error));
+    QVERIFY2(error.contains(incompleteAssets.path()), qPrintable(error));
+    QVERIFY2(error.contains(QStringLiteral("Failed to read image")),
+             qPrintable(error));
+    QCOMPARE(renderToImage(renderer, oldState), before);
+    renderer.reset();
+    QCOMPARE(renderToImage(renderer, oldState), before);
+
+    // The same reduced asset set is valid when the full-level wave config
+    // explicitly disables its boss phase. Required art follows configuration.
+    LevelDefinition withoutBoss = *full;
+    withoutBoss.wave.bossEnabled = false;
+    QVERIFY2(renderer.prepare(CharacterId::Moon, withoutBoss, &error),
+             qPrintable(error));
+    QVERIFY(error.isEmpty());
+}
+
+void GameRendererTest::iceSpikeExpansionMatchesOriginalEndpoints() {
+    EffectView row;
+    row.kind = EffectKind::IceSpikeRow;
+    row.worldSize = QSizeF(4.0 * 86.0, 86.0);
+
+    // Original: for (d = 0; d <= min(revealedCount * 86, length); d += 86).
+    // revealedCount tracks intervals, not the number of painted images.
+    row.revealedCount = 0;
+    QCOMPARE(WorldEntityRenderer::visibleSpikeCount(row), 1); // start
+    row.revealedCount = 2;
+    QCOMPARE(WorldEntityRenderer::visibleSpikeCount(row), 3); // expanding
+    row.revealedCount = 4;
+    QCOMPARE(WorldEntityRenderer::visibleSpikeCount(row), 5); // end included
+    row.revealedCount = 20;
+    QCOMPARE(WorldEntityRenderer::visibleSpikeCount(row), 5); // clamped
+
+    row.worldSize.setWidth(2.5 * 86.0);
+    row.revealedCount = 0;
+    QCOMPARE(WorldEntityRenderer::visibleSpikeCount(row), 1);
+    row.revealedCount = 1;
+    QCOMPARE(WorldEntityRenderer::visibleSpikeCount(row), 2);
+    row.revealedCount = 20;
+    QCOMPARE(WorldEntityRenderer::visibleSpikeCount(row), 3);
+
+    row.worldSize.setWidth(0.5 * 86.0);
+    QCOMPARE(WorldEntityRenderer::visibleSpikeCount(row), 1);
+    row.worldSize.setWidth(-1.0);
+    QCOMPARE(WorldEntityRenderer::visibleSpikeCount(row), 0);
 }
 
 QTEST_MAIN(GameRendererTest)
