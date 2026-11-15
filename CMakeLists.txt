@@ -44,6 +44,8 @@ add_library(qt_port_core STATIC
     src/render/asset_store.h
     src/render/sprite_draw.cpp
     src/render/sprite_draw.h
+    src/render/world_entity_renderer.cpp
+    src/render/world_entity_renderer.h
 
     src/ui/ui_controller.cpp
     src/ui/ui_controller.h
@@ -186,10 +188,16 @@ if(BUILD_TESTING)
 
 endif()
 
-# B-02 Game Renderer.
+# B-02 / B-03 Game Renderer.
 target_sources(qt_port_core PRIVATE
     src/render/game_renderer.h
     src/render/game_renderer.cpp
+
+    src/render/hud_renderer.h
+    src/render/hud_renderer.cpp
+
+    src/render/minimap_renderer.h
+    src/render/minimap_renderer.cpp
 )
 
 # B-02: offscreen render-only regression tests.
