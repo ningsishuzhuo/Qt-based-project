@@ -1213,14 +1213,24 @@ void GameSessionTest::bossSpikeTelegraphDoesNotDamageBeforeActive() {
             continue;
         }
 
+        // Place the player on the portion already revealed by the actual row.
+        // The Boss may be close enough to push the player out of the row on the
+        // next actor update, so separate it from this spike-phase test scenario.
+        const qreal revealedLength = std::min(row->worldSize.width(), static_cast<qreal>(row->revealedCount) * 86.0);
+        GameState *controlledState = const_cast<GameState *>(session.state());
+        controlledState->player.pose.worldPosition = row->worldPosition + row->direction * (revealedLength * 0.5);
+        auto boss = std::find_if(controlledState->enemies.begin(), controlledState->enemies.end(),
+                                 [](const EnemyState &enemy) { return enemy.kind == EnemyKind::SnowApeKing; });
+        QVERIFY(boss != controlledState->enemies.end());
+        boss->pose.worldPosition = level.playableBounds.topLeft() + QPointF(200.0, 200.0);
+
         const QPointF relative = session.state()->player.pose.worldPosition - row->worldPosition;
         const qreal projection = relative.x() * row->direction.x() + relative.y() * row->direction.y();
-        const qreal revealedLength = std::min(row->worldSize.width(), static_cast<qreal>(row->revealedCount) * 86.0);
         const QPointF nearest = row->worldPosition + row->direction * std::clamp(projection, 0.0, revealedLength);
         const QPointF distance = session.state()->player.pose.worldPosition - nearest;
         const qreal distanceSquared = distance.x() * distance.x() + distance.y() * distance.y();
         QVERIFY2(distanceSquared <= 34.0 * 34.0,
-                 qPrintable(QStringLiteral("Fixed seed did not place the player in the telegraph segment: %1 px")
+                 qPrintable(QStringLiteral("Controlled player placement missed the telegraph segment: %1 px")
                                 .arg(std::sqrt(distanceSquared))));
 
         QCOMPARE(static_cast<int>(row->phase), static_cast<int>(EffectPhase::Telegraph));
@@ -1258,9 +1268,25 @@ void GameSessionTest::bossCrossRingSpawnsConfiguredProjectiles() {
     const LevelDefinition level = combatLevel(1, 0, true);
     QString error;
     const auto startRing = [&level, &error](GameSession &session, qint64 &nowMs, quint64 &eventSequence) {
-        if (!startBossSession(session, level, QPointF(1600.0, 900.0), &error, 6) ||
-            !chargeMoonRainAtBoss(session, nowMs, eventSequence, &error) ||
-            findEnemy(*session.state(), EnemyKind::SnowApeKing).hp >= 250) {
+        if (!startBossSession(session, level, QPointF(1600.0, 900.0), &error, 6)) {
+            return false;
+        }
+        // Re-aim short Moon Rain casts at the Boss' current position. A single
+        // 2520 ms cast aimed at its initial position relies on the Boss taking
+        // the same random roaming path on every standard library.
+        for (int attempt = 0; attempt < 12 &&
+                              findEnemy(*session.state(), EnemyKind::SnowApeKing).hp > 240;
+             ++attempt) {
+            if (attempt > 0) {
+                nowMs += 30;
+            }
+            if (!chargeMoonRainAtEnemyForDuration(session, EnemyKind::SnowApeKing, 510, nowMs, eventSequence,
+                                                  &error)) {
+                return false;
+            }
+        }
+        if (findEnemy(*session.state(), EnemyKind::SnowApeKing).hp > 240) {
+            error = QStringLiteral("Moon Rain did not reach the Boss' first 10-HP barrage threshold.");
             return false;
         }
         for (int step = 0; step < 30; ++step) {
@@ -1283,25 +1309,51 @@ void GameSessionTest::bossCrossRingSpawnsConfiguredProjectiles() {
     qint64 nowMs = 0;
     quint64 eventSequence = 1;
     QVERIFY2(startRing(hitSession, nowMs, eventSequence), qPrintable(error));
-    for (int step = 0; step < 40 && hitSession.state()->player.armor == hitSession.state()->player.maxArmor; ++step) {
+    const auto hitBullet = std::find_if(hitSession.state()->attacks.cbegin(),
+                                        hitSession.state()->attacks.cend(),
+                                        [](const AttackView &attack) {
+                                            return attack.kind == AttackKind::BossCrossBullet;
+                                        });
+    QVERIFY(hitBullet != hitSession.state()->attacks.cend());
+    const EntityId hitBulletId = hitBullet->id;
+    const QPointF hitPosition = hitBullet->worldPosition + hitBullet->worldVelocity * 24.0;
+    QVERIFY(level.playableBounds.contains(hitPosition));
+    GameState *controlledHitState = const_cast<GameState *>(hitSession.state());
+    controlledHitState->player.pose.worldPosition = hitPosition;
+    const int hpBeforeHit = hitSession.state()->player.hp;
+    const int armorBeforeHit = hitSession.state()->player.armor;
+    for (int step = 0; step < 40; ++step) {
         nowMs += 30;
         QVERIFY2(runSessionStep(hitSession, InputFrame{}, nowMs, &error), qPrintable(error));
+        if (std::none_of(hitSession.state()->attacks.cbegin(), hitSession.state()->attacks.cend(),
+                         [hitBulletId](const AttackView &attack) { return attack.id == hitBulletId; })) {
+            break;
+        }
     }
-    QVERIFY(hitSession.state()->player.armor < hitSession.state()->player.maxArmor ||
-            hitSession.state()->player.hp < hitSession.state()->player.maxHp);
+    QVERIFY(std::none_of(hitSession.state()->attacks.cbegin(), hitSession.state()->attacks.cend(),
+                         [hitBulletId](const AttackView &attack) { return attack.id == hitBulletId; }));
+    QVERIFY(hitSession.state()->player.armor < armorBeforeHit || hitSession.state()->player.hp < hpBeforeHit);
 
     GameSession missSession;
     nowMs = 0;
     eventSequence = 1;
     QVERIFY2(startRing(missSession, nowMs, eventSequence), qPrintable(error));
+    const EnemyState boss = findEnemy(*missSession.state(), EnemyKind::SnowApeKing);
+    const QPointF away = missSession.state()->player.pose.worldPosition - boss.pose.worldPosition;
     InputFrame evade;
-    evade.heldActions.insert(InputAction::MoveLeft);
+    if (std::abs(away.x()) >= std::abs(away.y())) {
+        evade.heldActions.insert(away.x() < 0.0 ? InputAction::MoveLeft : InputAction::MoveRight);
+    } else {
+        evade.heldActions.insert(away.y() < 0.0 ? InputAction::MoveUp : InputAction::MoveDown);
+    }
+    const int hpBeforeEvade = missSession.state()->player.hp;
+    const int armorBeforeEvade = missSession.state()->player.armor;
     for (int step = 0; step < 40; ++step) {
         nowMs += 30;
         QVERIFY2(runSessionStep(missSession, evade, nowMs, &error), qPrintable(error));
     }
-    QCOMPARE(missSession.state()->player.armor, missSession.state()->player.maxArmor);
-    QCOMPARE(missSession.state()->player.hp, missSession.state()->player.maxHp);
+    QCOMPARE(missSession.state()->player.armor, armorBeforeEvade);
+    QCOMPARE(missSession.state()->player.hp, hpBeforeEvade);
 }
 
 void GameSessionTest::bossCrossSpiralEmitsFourProjectileBursts() {
