@@ -154,7 +154,7 @@ constexpr qreal kMoonUltimateFireballRadius = 82.5;
 constexpr int kMoonUltimateFireballDamage = 5;
 constexpr int kMoonMagicCageChancePercent = 30;
 constexpr qint64 kMoonMagicCageDurationMs = 5000;
-constexpr qreal kMoonMagicCageMoveScale = 0.70;
+constexpr int kMoonMagicCageMovePercent = 70;
 constexpr int kMoonMagicCageAttackIntervalMultiplier = 2;
 // Miner hitRadius comes from the normal ranged EnemyCombatParams in game_data.cpp.
 constexpr qreal kMinerHitRadius = 42.0;
@@ -463,8 +463,17 @@ qreal enemyMovementSpeed(const EnemyState &enemy, qreal baseSpeed) {
                                                                       : baseSpeed;
 }
 
-qreal enemyMoonCageScale(const EnemyRuntime &runtime, qint64 nowMs) {
-    return runtime.moonCageEndsAtMs > nowMs ? kMoonMagicCageMoveScale : 1.0;
+qreal enemyMoonCageMovementSpeed(const EnemyRuntime &runtime, qint64 nowMs, qreal baseSpeed) {
+    if (runtime.moonCageEndsAtMs <= nowMs) {
+        return baseSpeed;
+    }
+    const int integerSpeed = static_cast<int>(baseSpeed);
+    return static_cast<qreal>(std::max(1, integerSpeed * kMoonMagicCageMovePercent / 100));
+}
+
+qreal enemyMovementSpeedWithMoonCage(const EnemyState &enemy, const EnemyRuntime &runtime, qint64 nowMs,
+                                     qreal baseSpeed) {
+    return enemyMovementSpeed(enemy, enemyMoonCageMovementSpeed(runtime, nowMs, baseSpeed));
 }
 
 int enemyAttackIntervalMultiplier(const EnemyRuntime &runtime, qint64 nowMs) {
@@ -1039,9 +1048,9 @@ void resolveEnemyPosition(EnemyState &enemy, const GameState &state, const Level
 }
 
 void moveEnemyTo(EnemyState &enemy, const QPointF &target, qreal maxStep, const GameState &state,
-                 const LevelDefinition &level, qreal movementScale = 1.0) {
+                 const LevelDefinition &level) {
     enemy.pose.worldPosition =
-        moveEnemyToward(enemy.pose.worldPosition, target, maxStep * movementScale, enemy, state, level.playableBounds);
+        moveEnemyToward(enemy.pose.worldPosition, target, maxStep, enemy, state, level.playableBounds);
     resolveEnemyPosition(enemy, state, level);
 }
 
@@ -1165,7 +1174,7 @@ void updateMeleeEnemy(EnemyState &enemy, EnemyRuntime &runtime, GameState &state
     }
     if (runtime.attackPhase == EnemyAttackPhase::Charging) {
         const QPointF before = enemy.pose.worldPosition;
-        moveEnemyTo(enemy, runtime.chargeStop, 5.0, state, level, enemyMoonCageScale(runtime, nowMs));
+        moveEnemyTo(enemy, runtime.chargeStop, enemyMoonCageMovementSpeed(runtime, nowMs, 5.0), state, level);
         enemy.pose.action = ActorAction::Charge;
         enemy.pose.faceRight = runtime.chargeVelocity.x() >= 0.0;
         const QPointF remaining = runtime.chargeStop - enemy.pose.worldPosition;
@@ -1192,8 +1201,8 @@ void updateMeleeEnemy(EnemyState &enemy, EnemyRuntime &runtime, GameState &state
     }
 
     if (runtime.dodging) {
-        const qreal speed = enemyMovementSpeed(enemy, 3.0);
-        moveEnemyTo(enemy, runtime.dodgeTarget, speed, state, level, enemyMoonCageScale(runtime, nowMs));
+        const qreal speed = enemyMovementSpeedWithMoonCage(enemy, runtime, nowMs, 3.0);
+        moveEnemyTo(enemy, runtime.dodgeTarget, speed, state, level);
         if (std::hypot(runtime.dodgeTarget.x() - enemy.pose.worldPosition.x(),
                        runtime.dodgeTarget.y() - enemy.pose.worldPosition.y()) < 0.01) {
             runtime.dodging = false;
@@ -1204,7 +1213,7 @@ void updateMeleeEnemy(EnemyState &enemy, EnemyRuntime &runtime, GameState &state
     }
     if (tryEnemyDodge(enemy, runtime, state, level, nowMs)) {
         runtime.nextRepositionAtMs = saturatingAdd(nowMs, 140);
-        moveEnemyTo(enemy, runtime.dodgeTarget, 3.0, state, level, enemyMoonCageScale(runtime, nowMs));
+        moveEnemyTo(enemy, runtime.dodgeTarget, enemyMoonCageMovementSpeed(runtime, nowMs, 3.0), state, level);
         enemy.pose.action = ActorAction::Walk;
         return;
     }
@@ -1228,12 +1237,12 @@ void updateMeleeEnemy(EnemyState &enemy, EnemyRuntime &runtime, GameState &state
     }
     anchor = clampEnemyToPlayableBounds(anchor, enemy.kind, level.playableBounds);
     const qreal maxStep = distanceSquared > kSnowApeMeleeCommitDistance * kSnowApeMeleeCommitDistance
-                              ? enemyMovementSpeed(enemy, 3.0)
+                              ? enemyMovementSpeedWithMoonCage(enemy, runtime, nowMs, 3.0)
                           : distanceSquared > kSnowApeCloseHoldDistance * kSnowApeCloseHoldDistance
-                              ? enemyMovementSpeed(enemy, 2.0)
-                              : (enemy.breakStateActive ? 0.75 : 0.55);
+                              ? enemyMovementSpeedWithMoonCage(enemy, runtime, nowMs, 2.0)
+                              : enemyMoonCageMovementSpeed(runtime, nowMs, enemy.breakStateActive ? 0.75 : 0.55);
     const QPointF before = enemy.pose.worldPosition;
-    moveEnemyTo(enemy, anchor, maxStep, state, level, enemyMoonCageScale(runtime, nowMs));
+    moveEnemyTo(enemy, anchor, maxStep, state, level);
     updateEnemyFacing(enemy, player);
     enemy.pose.action =
         std::hypot(enemy.pose.worldPosition.x() - before.x(), enemy.pose.worldPosition.y() - before.y()) > 0.01
@@ -1249,14 +1258,14 @@ void updateRangedEnemy(EnemyState &enemy, EnemyRuntime &runtime, GameState &stat
     QPointF delta = player - enemy.pose.worldPosition;
     qreal distanceSquared = delta.x() * delta.x() + delta.y() * delta.y();
     if (runtime.dodging) {
-        moveEnemyTo(enemy, runtime.dodgeTarget, 4.0, state, level, enemyMoonCageScale(runtime, nowMs));
+        moveEnemyTo(enemy, runtime.dodgeTarget, enemyMoonCageMovementSpeed(runtime, nowMs, 4.0), state, level);
         if (std::hypot(runtime.dodgeTarget.x() - enemy.pose.worldPosition.x(),
                        runtime.dodgeTarget.y() - enemy.pose.worldPosition.y()) < 0.01) {
             runtime.dodging = false;
         }
     } else if (tryEnemyDodge(enemy, runtime, state, level, nowMs)) {
         runtime.nextRepositionAtMs = saturatingAdd(nowMs, 160);
-        moveEnemyTo(enemy, runtime.dodgeTarget, 4.0, state, level, enemyMoonCageScale(runtime, nowMs));
+        moveEnemyTo(enemy, runtime.dodgeTarget, enemyMoonCageMovementSpeed(runtime, nowMs, 4.0), state, level);
     } else if (distanceSquared < 340.0 * 340.0) {
         QPointF away;
         if (delta.x() > 5.0)
@@ -1269,7 +1278,8 @@ void updateRangedEnemy(EnemyState &enemy, EnemyRuntime &runtime, GameState &stat
             away.setY(1.0);
         if (std::hypot(away.x(), away.y()) > 0.001) {
             away /= std::hypot(away.x(), away.y());
-            moveEnemyTo(enemy, enemy.pose.worldPosition + away, 1.0, state, level, enemyMoonCageScale(runtime, nowMs));
+            moveEnemyTo(enemy, enemy.pose.worldPosition + away, enemyMoonCageMovementSpeed(runtime, nowMs, 1.0), state,
+                        level);
         }
     } else {
         if (nowMs >= runtime.nextRepositionAtMs ||
@@ -1316,7 +1326,8 @@ void updateRangedEnemy(EnemyState &enemy, EnemyRuntime &runtime, GameState &stat
         if (moveLength > 1.0) {
             move /= moveLength;
         }
-        moveEnemyTo(enemy, enemy.pose.worldPosition + move, 1.0, state, level, enemyMoonCageScale(runtime, nowMs));
+        moveEnemyTo(enemy, enemy.pose.worldPosition + move, enemyMoonCageMovementSpeed(runtime, nowMs, 1.0), state,
+                    level);
     }
     updateEnemyFacing(enemy, player);
     if (runtime.nextAttackAtMs == 0 || std::abs(runtime.nextAttackAtMs - nowMs) > 60000) {
@@ -1505,13 +1516,13 @@ void updateBossEnemy(EnemyState &enemy, EnemyRuntime &runtime, GameState &state,
         }
     }
     const qreal moveLength = std::hypot(movement.x(), movement.y());
-    const qreal movementScale = enemyMoonCageScale(runtime, nowMs);
-    if (moveLength > enemyMovementSpeed(enemy, 3.0) * movementScale) {
-        movement *= enemyMovementSpeed(enemy, 3.0) * movementScale / moveLength;
+    const qreal movementSpeed = enemyMovementSpeedWithMoonCage(enemy, runtime, nowMs, 3.0);
+    if (moveLength > movementSpeed) {
+        movement *= movementSpeed / moveLength;
     }
     stabilizeBossFacing(enemy, runtime, movement.x(), nowMs);
     const QPointF before = enemy.pose.worldPosition;
-    moveEnemyTo(enemy, before + movement, enemyMovementSpeed(enemy, 3.0), state, level, movementScale);
+    moveEnemyTo(enemy, before + movement, movementSpeed, state, level);
     const bool moved =
         std::hypot(enemy.pose.worldPosition.x() - before.x(), enemy.pose.worldPosition.y() - before.y()) > 0.05;
     if (!moved) {
@@ -2366,9 +2377,11 @@ bool triggerCharacterUltimate(GameState &state, EntityId &nextEntityId, qint64 n
 
 void updateAttachedPlayerEffects(GameState &state) {
     for (EffectView &effect : state.effects) {
-        if (effect.kind == EffectKind::MoonWave || effect.kind == EffectKind::SunShield ||
-            effect.kind == EffectKind::LoveRecover || effect.kind == EffectKind::LovePurify ||
-            effect.kind == EffectKind::SunCriticalHalo) {
+        if (effect.kind == EffectKind::SunSlash) {
+            effect.worldPosition = state.player.pose.worldPosition + effect.direction * 32.0;
+        } else if (effect.kind == EffectKind::MoonWave || effect.kind == EffectKind::SunShield ||
+                   effect.kind == EffectKind::LoveRecover || effect.kind == EffectKind::LovePurify ||
+                   effect.kind == EffectKind::SunCriticalHalo) {
             effect.worldPosition = state.player.pose.worldPosition;
         }
     }

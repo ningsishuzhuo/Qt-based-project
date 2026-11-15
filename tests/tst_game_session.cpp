@@ -302,8 +302,11 @@ class GameSessionTest final : public QObject {
     void moonAttackMissesAndFocusLossCancelsCharge();
     void releaseThenPressInOneFramePreservesBothMoonAttacks();
     void zeroRadiusMoonRainDoesNotHitButShortCrossStepClickDoes();
+    void moonMagicCageUsesOriginalIntegerMovementAndAttackDelay();
+    void moonMagicCageRestoresChaseSpeedAfterDuration();
     void allCharactersSupportLogicalUpdates();
     void sunUltimateSlashAndCooldownUseOriginalTiming();
+    void sunSlashFollowsPlayerWithoutRepeatingDamage();
     void sunUltimateRequiresFiveEnergyForSwordQi();
     void sunUltimateSwordQiHitsAndMissesAtFixedTimes();
     void loveUltimateFiresPairedBulletsAndTracksDuration();
@@ -962,6 +965,152 @@ void GameSessionTest::zeroRadiusMoonRainDoesNotHitButShortCrossStepClickDoes() {
     QVERIFY(std::abs(splitStepSession.state()->effects.front().radius - 1.98) < 0.001);
 }
 
+void GameSessionTest::moonMagicCageUsesOriginalIntegerMovementAndAttackDelay() {
+    const LevelDefinition level = combatLevel(1, 0, false);
+    const auto hitWithSeed = [&level](GameSession &candidate, quint32 seed, QString *candidateError) {
+        if (!startCharacterCombatSession(candidate, level,
+                                         {{EnemyKind::Miner, EnemyTier::Normal, QPointF(1700.0, 1200.0)}},
+                                         CharacterId::Moon, candidateError, seed)) {
+            return false;
+        }
+        InputFrame attackPress;
+        attackPress.heldActions.insert(InputAction::Attack);
+        attackPress.events.push_back(
+            attackEvent(InputEventKind::Pressed, 1, enemyLogicalPosition(*candidate.state()), true));
+        if (!runSessionStep(candidate, attackPress, 0, candidateError)) {
+            return false;
+        }
+        InputFrame attackRelease;
+        attackRelease.events.push_back(
+            attackEvent(InputEventKind::Released, 2, enemyLogicalPosition(*candidate.state()), true));
+        return runSessionStep(candidate, attackRelease, 30, candidateError);
+    };
+
+    quint32 cageSeed = 0;
+    bool foundCageSeed = false;
+    for (quint32 seed = 0; seed < 64 && !foundCageSeed; ++seed) {
+        GameSession probe;
+        QString probeError;
+        QVERIFY2(hitWithSeed(probe, seed, &probeError), qPrintable(probeError));
+        foundCageSeed = std::any_of(probe.state()->effects.cbegin(), probe.state()->effects.cend(),
+                                    [](const EffectView &effect) { return effect.kind == EffectKind::MoonCage; });
+        cageSeed = seed;
+    }
+    QVERIFY2(foundCageSeed, "The fixed seed range did not trigger the Moon Cage passive.");
+
+    GameSession session;
+    QString error;
+    QVERIFY2(hitWithSeed(session, cageSeed, &error), qPrintable(error));
+
+    const auto cageAtStart = std::find_if(session.state()->effects.cbegin(), session.state()->effects.cend(),
+                                          [](const EffectView &effect) { return effect.kind == EffectKind::MoonCage; });
+    QVERIFY(cageAtStart != session.state()->effects.cend());
+    QCOMPARE(cageAtStart->phase, EffectPhase::Active);
+    QCOMPARE(cageAtStart->startedAtMs, qint64(30));
+    QCOMPARE(cageAtStart->endsAtMs, qint64(5030));
+
+    GameState *state = const_cast<GameState *>(session.state());
+    state->player.pose.worldPosition = QPointF(1600.0, 1200.0);
+    state->enemies.front().pose.worldPosition = QPointF(1700.0, 1200.0);
+    const QPointF beforeSlowedMove = state->enemies.front().pose.worldPosition;
+    QVERIFY2(runSessionStep(session, InputFrame{}, 60, &error), qPrintable(error));
+    const QPointF slowedDelta = state->enemies.front().pose.worldPosition - beforeSlowedMove;
+    QCOMPARE(std::hypot(slowedDelta.x(), slowedDelta.y()), 1.0);
+
+    for (qint64 nowMs = 90; nowMs <= 1200; nowMs += 30) {
+        state->enemies.front().pose.worldPosition = QPointF(1700.0, 1200.0);
+        QVERIFY2(runSessionStep(session, InputFrame{}, nowMs, &error), qPrintable(error));
+        QVERIFY2(state->attacks.empty(), "Moon Cage did not double the pending miner attack interval.");
+    }
+    state->enemies.front().pose.worldPosition = QPointF(1700.0, 1200.0);
+    QVERIFY2(runSessionStep(session, InputFrame{}, 1230, &error), qPrintable(error));
+    QVERIFY(!state->attacks.empty());
+    QCOMPARE(state->attacks.front().startedAtMs, qint64(1230));
+
+    for (qint64 nowMs = 1260; nowMs <= 5000; nowMs += 30) {
+        state->enemies.front().pose.worldPosition = QPointF(1700.0, 1200.0);
+        QVERIFY2(runSessionStep(session, InputFrame{}, nowMs, &error), qPrintable(error));
+    }
+    const auto cageBeforeExpiry =
+        std::find_if(session.state()->effects.cbegin(), session.state()->effects.cend(),
+                     [](const EffectView &effect) { return effect.kind == EffectKind::MoonCage; });
+    QVERIFY(cageBeforeExpiry != session.state()->effects.cend());
+    QCOMPARE(cageBeforeExpiry->endsAtMs, qint64(5030));
+
+    state->enemies.front().pose.worldPosition = QPointF(1700.0, 1200.0);
+    const QPointF beforeNormalMove = state->enemies.front().pose.worldPosition;
+    QVERIFY2(runSessionStep(session, InputFrame{}, 5030, &error), qPrintable(error));
+    const QPointF normalDelta = state->enemies.front().pose.worldPosition - beforeNormalMove;
+    QCOMPARE(std::hypot(normalDelta.x(), normalDelta.y()), 1.0);
+    QVERIFY(std::none_of(session.state()->effects.cbegin(), session.state()->effects.cend(),
+                         [](const EffectView &effect) { return effect.kind == EffectKind::MoonCage; }));
+}
+
+void GameSessionTest::moonMagicCageRestoresChaseSpeedAfterDuration() {
+    const LevelDefinition level = combatLevel(0, 1, false);
+    const auto hitWithSeed = [&level](GameSession &candidate, quint32 seed, QString *candidateError) {
+        if (!startCharacterCombatSession(candidate, level,
+                                         {{EnemyKind::SnowApe, EnemyTier::Elite, QPointF(1850.0, 1200.0)}},
+                                         CharacterId::Moon, candidateError, seed)) {
+            return false;
+        }
+        InputFrame attackPress;
+        attackPress.heldActions.insert(InputAction::Attack);
+        attackPress.events.push_back(
+            attackEvent(InputEventKind::Pressed, 1, enemyLogicalPosition(*candidate.state()), true));
+        if (!runSessionStep(candidate, attackPress, 0, candidateError)) {
+            return false;
+        }
+        InputFrame attackRelease;
+        attackRelease.events.push_back(
+            attackEvent(InputEventKind::Released, 2, enemyLogicalPosition(*candidate.state()), true));
+        return runSessionStep(candidate, attackRelease, 30, candidateError);
+    };
+
+    quint32 cageSeed = 0;
+    bool foundCageSeed = false;
+    for (quint32 seed = 0; seed < 64 && !foundCageSeed; ++seed) {
+        GameSession probe;
+        QString probeError;
+        QVERIFY2(hitWithSeed(probe, seed, &probeError), qPrintable(probeError));
+        foundCageSeed = std::any_of(probe.state()->effects.cbegin(), probe.state()->effects.cend(),
+                                    [](const EffectView &effect) { return effect.kind == EffectKind::MoonCage; });
+        cageSeed = seed;
+    }
+    QVERIFY2(foundCageSeed, "The fixed seed range did not trigger the Moon Cage passive on a Snow Ape.");
+
+    GameSession session;
+    QString error;
+    QVERIFY2(hitWithSeed(session, cageSeed, &error), qPrintable(error));
+    QVERIFY(std::any_of(session.state()->effects.cbegin(), session.state()->effects.cend(),
+                        [](const EffectView &effect) { return effect.kind == EffectKind::MoonCage; }));
+
+    GameState *state = const_cast<GameState *>(session.state());
+    state->player.pose.worldPosition = QPointF(1600.0, 1200.0);
+    state->enemies.front().pose.worldPosition = QPointF(1850.0, 1200.0);
+    const QPointF beforeSlowedChase = state->enemies.front().pose.worldPosition;
+    QVERIFY2(runSessionStep(session, InputFrame{}, 60, &error), qPrintable(error));
+    QPointF slowedDelta = state->enemies.front().pose.worldPosition - beforeSlowedChase;
+    QCOMPARE(std::hypot(slowedDelta.x(), slowedDelta.y()), 2.0);
+
+    for (qint64 nowMs = 90; nowMs <= 5000; nowMs += 30) {
+        state->player.pose.worldPosition = QPointF(1500.0, 1200.0);
+        state->enemies.front().pose.worldPosition = QPointF(1850.0, 1200.0);
+        QVERIFY2(runSessionStep(session, InputFrame{}, nowMs, &error), qPrintable(error));
+    }
+    QVERIFY(std::any_of(session.state()->effects.cbegin(), session.state()->effects.cend(),
+                        [](const EffectView &effect) { return effect.kind == EffectKind::MoonCage; }));
+
+    state->player.pose.worldPosition = QPointF(1600.0, 1200.0);
+    state->enemies.front().pose.worldPosition = QPointF(1850.0, 1200.0);
+    const QPointF beforeExpiryChase = state->enemies.front().pose.worldPosition;
+    QVERIFY2(runSessionStep(session, InputFrame{}, 5030, &error), qPrintable(error));
+    const QPointF normalDelta = state->enemies.front().pose.worldPosition - beforeExpiryChase;
+    QCOMPARE(std::hypot(normalDelta.x(), normalDelta.y()), 3.0);
+    QVERIFY(std::none_of(session.state()->effects.cbegin(), session.state()->effects.cend(),
+                         [](const EffectView &effect) { return effect.kind == EffectKind::MoonCage; }));
+}
+
 void GameSessionTest::allCharactersSupportLogicalUpdates() {
     QString error;
     for (CharacterId character : {CharacterId::Moon, CharacterId::Sun, CharacterId::Love}) {
@@ -1012,6 +1161,43 @@ void GameSessionTest::sunUltimateSlashAndCooldownUseOriginalTiming() {
     QCOMPARE(std::count_if(session.state()->effects.cbegin(), session.state()->effects.cend(),
                            [](const EffectView &effect) { return effect.kind == EffectKind::SunSlash; }),
              std::ptrdiff_t(1));
+}
+
+void GameSessionTest::sunSlashFollowsPlayerWithoutRepeatingDamage() {
+    const LevelDefinition level = combatLevel(0, 1, false);
+    GameSession session;
+    QString error;
+    QVERIFY2(startCharacterCombatSession(session, level,
+                                         {{EnemyKind::SnowApe, EnemyTier::Elite, QPointF(1710.0, 1200.0)}},
+                                         CharacterId::Sun, &error, 43),
+             qPrintable(error));
+
+    InputFrame press;
+    press.events.push_back(attackEvent(InputEventKind::Pressed, 1, enemyLogicalPosition(*session.state()), true));
+    QVERIFY2(runSessionStep(session, press, 30, &error), qPrintable(error));
+    const auto slashAtStart =
+        std::find_if(session.state()->effects.cbegin(), session.state()->effects.cend(),
+                     [](const EffectView &effect) { return effect.kind == EffectKind::SunSlash; });
+    QVERIFY(slashAtStart != session.state()->effects.cend());
+    const EffectView slashSnapshot = *slashAtStart;
+    const int hpAfterHit = session.state()->enemies.front().hp;
+    QVERIFY(hpAfterHit < session.state()->enemies.front().maxHp);
+
+    const QPointF playerBeforeMove = session.state()->player.pose.worldPosition;
+    InputFrame move;
+    move.heldActions.insert(InputAction::MoveRight);
+    QVERIFY2(runSessionStep(session, move, 60, &error), qPrintable(error));
+    const auto slashAfterMove =
+        std::find_if(session.state()->effects.cbegin(), session.state()->effects.cend(),
+                     [](const EffectView &effect) { return effect.kind == EffectKind::SunSlash; });
+    QVERIFY(slashAfterMove != session.state()->effects.cend());
+    QVERIFY(session.state()->player.pose.worldPosition.x() > playerBeforeMove.x());
+    QCOMPARE(slashAfterMove->worldPosition,
+             session.state()->player.pose.worldPosition + slashSnapshot.direction * 32.0);
+    QCOMPARE(slashAfterMove->direction, slashSnapshot.direction);
+    QCOMPARE(slashAfterMove->endsAtMs, slashSnapshot.endsAtMs);
+    QCOMPARE(session.state()->enemies.front().hp, hpAfterHit);
+    QCOMPARE(session.result().outcome, GameOutcome::None);
 }
 
 void GameSessionTest::sunUltimateRequiresFiveEnergyForSwordQi() {
