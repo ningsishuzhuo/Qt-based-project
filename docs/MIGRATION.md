@@ -130,7 +130,7 @@ resize 计算等比缩放和居中留白。绘制应用 logicalToWindow，鼠标
 | ActorPose.worldPosition、playerSpawn、EnemySpawn.worldPosition | 玩家/敌人逻辑身体的中心，碰撞与移动使用该中心，素材的透明留白和脚底偏移由 B 按原版计算 |
 | AttackView.worldPosition、DropState.worldPosition | 攻击/掉落物中心，碰撞半径由 D 按种类保存 |
 | ObstacleDefinition.worldPosition、size | 显示矩形中心与未旋转的宽高，左上角为 position-size/2；实体碰撞范围由 D 沿用原版按种类缩放和偏移 |
-| EffectView.worldPosition、worldSize | 效果中心与未旋转宽高；线形/行列效果通常以覆盖范围中心定位。IceSpikeRow 是例外：worldPosition 为冰刺行起点，direction 为延伸方向，worldSize.width() 为最大延伸长度，worldSize.height() 为冰刺间距，revealedCount 为当前已展开的冰刺数量；Telegraph 阶段仅预警，不造成伤害，进入 Active 后才可命中 |
+| EffectView.worldPosition、worldSize | 效果中心与未旋转宽高；线形/行列效果通常以覆盖范围中心定位。IceSpikeRow 是例外：worldPosition 为冰刺行起点，direction 为延伸方向，worldSize.width() 为最大延伸长度，worldSize.height() 为冰刺间距，revealedCount 沿用原版展开计数，不等同屏幕上绘制的冰刺图片总数：可见长度为 min(worldSize.width(), revealedCount × worldSize.height())，从起点开始按间距绘制，包含不超过可见长度的端点。故间距为正且长度非负时图片数为 floor(可见长度 / 间距) + 1；Telegraph 阶段仅预警，不造成伤害，进入 Active 后才可命中 |
 | EffectView.targetWorldPosition、direction、radius | 目标中心、单位方向向量和半径；无方向的效果 direction=(0,0)，radius 以逻辑像素计 |
 | CameraState.worldTopLeft、worldBounds、playableBounds | 摄像机左上角，地图和可玩区域使用 QRectF 左上角与宽高 |
 
