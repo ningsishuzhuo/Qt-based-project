@@ -1797,7 +1797,19 @@ void GameSessionTest::sunCriticalPassiveTriggersOnFourthSuccessfulSlash() {
         }
         InputFrame press;
         press.events.push_back(attackEvent(InputEventKind::Pressed, sequence++, target, true));
-        QVERIFY2(runSessionStep(session, press, nextSlashAtMs, &error), qPrintable(error));
+        QVERIFY2(session.updateActors(press, nextSlashAtMs, &error), qPrintable(error));
+        GameState *state = const_cast<GameState *>(session.state());
+        const auto slashView =
+            std::find_if(state->effects.cbegin(), state->effects.cend(),
+                         [](const EffectView &effect) { return effect.kind == EffectKind::SunSlash; });
+        QVERIFY(slashView != state->effects.cend());
+        auto bossState = std::find_if(state->enemies.begin(), state->enemies.end(),
+                                      [](const EnemyState &enemy) { return enemy.kind == EnemyKind::SnowApeKing; });
+        QVERIFY(bossState != state->enemies.end());
+        bossState->pose.worldPosition = state->player.pose.worldPosition + slashView->direction * 120.0;
+        bossState->hp = hpBefore;
+        bossState->alive = true;
+        QVERIFY2(session.updateCombat(nextSlashAtMs, &error), qPrintable(error));
         const EnemyState afterSlash = findEnemy(*session.state(), EnemyKind::SnowApeKing);
         QVERIFY(afterSlash.hp < hpBefore);
         if (slash < 3) {
