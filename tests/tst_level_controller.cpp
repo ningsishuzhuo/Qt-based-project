@@ -9,6 +9,7 @@ class LevelTest : public QObject {
   private slots:
     void definitionsAndMinimal();
     void schedulingAndReset();
+    void sixEnemyTestingModeCapsFormalIcefieldPopulation();
     void manySeedsAndFailureRollback();
     void bossSpawnRespectsViewportAndMapEdges();
     void endedGameDoesNotAdvance();
@@ -41,6 +42,7 @@ void LevelTest::schedulingAndReset() {
     GameSession a, b;
     QString error;
     SessionOptions options;
+    QVERIFY(!options.flags.startNormalBattleWithSixEnemies);
     const auto *level = controller.definition(LevelId::Icefield);
     controller.reset(42);
     QVERIFY2(a.initialize(options, *level, 0, &error), qPrintable(error));
@@ -48,7 +50,7 @@ void LevelTest::schedulingAndReset() {
     QCOMPARE(a.state()->enemies.size(), std::size_t(50));
     QCOMPARE(std::count_if(a.state()->enemies.begin(), a.state()->enemies.end(),
                            [](const EnemyState &e) { return e.alive; }),
-             6);
+             50);
     controller.reset(42);
     QVERIFY2(b.initialize(options, *level, 0, &error), qPrintable(error));
     QVERIFY2(controller.start(b, 0, &error), qPrintable(error));
@@ -79,6 +81,22 @@ void LevelTest::schedulingAndReset() {
     QCOMPARE(a.state()->enemies.size(), std::size_t(51));
     QVERIFY(controller.advance(a, 4, &error));
     QCOMPARE(a.state()->enemies.size(), std::size_t(51));
+}
+void LevelTest::sixEnemyTestingModeCapsFormalIcefieldPopulation() {
+    LevelController controller;
+    GameSession game;
+    SessionOptions options;
+    options.flags.startNormalBattleWithSixEnemies = true;
+    QString error;
+    const auto *level = controller.definition(LevelId::Icefield);
+    QVERIFY(level);
+    QVERIFY2(game.initialize(options, *level, 0, &error), qPrintable(error));
+    QVERIFY2(controller.start(game, 0, &error), qPrintable(error));
+
+    QCOMPARE(game.state()->enemies.size(), std::size_t(50));
+    QCOMPARE(std::count_if(game.state()->enemies.begin(), game.state()->enemies.end(),
+                           [](const EnemyState &enemy) { return enemy.alive; }),
+             6);
 }
 void LevelTest::manySeedsAndFailureRollback() {
     LevelController c;
