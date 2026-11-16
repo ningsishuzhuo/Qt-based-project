@@ -3,7 +3,10 @@
 #include "game/game_state.h"
 #include "platform/viewport_transform.h"
 #include "render/asset_store.h"
+#include "render/hud_renderer.h"
+#include "render/minimap_renderer.h"
 #include "render/sprite_draw.h"
+#include "render/world_entity_renderer.h"
 
 #include <QColor>
 #include <QFont>
@@ -21,19 +24,6 @@
 
 namespace QtPort {
 namespace {
-
-// Maintain image aspect ratio; never enlarge a small source sprite.
-// These caps protect the 800x600 minimal scene from unusually large source
-// canvases; exact original display sizes still need a B-02 visual comparison.
-QSizeF fittedSize(const QSize& source, qreal maxWidth, qreal maxHeight) {
-    if (source.width() <= 0 || source.height() <= 0) {
-        return {};
-    }
-    const qreal scale = std::min({qreal(1),
-                                  maxWidth / qreal(source.width()),
-                                  maxHeight / qreal(source.height())});
-    return QSizeF(source.width() * scale, source.height() * scale);
-}
 
 void drawAtWorldCenter(QPainter& painter,
                        const QImage& image,
@@ -166,19 +156,6 @@ QString obstacleImagePath(ObstacleKind kind) {
     return {};
 }
 
-void drawHpBar(QPainter& painter, qreal left, qreal top,
-               qreal width, qreal height, int hp, int maxHp) {
-    const qreal ratio = maxHp > 0
-        ? std::clamp(qreal(hp) / qreal(maxHp), qreal(0), qreal(1))
-        : qreal(0);
-    const QRectF outline(left, top, width, height);
-    painter.fillRect(outline, QColor(62, 28, 38));
-    painter.fillRect(QRectF(left, top, width * ratio, height),
-                     QColor(222, 71, 88));
-    painter.setPen(QPen(QColor(236, 244, 255), 1.0));
-    painter.drawRect(outline);
-}
-
 } // namespace
 
 GameRenderer::GameRenderer(AssetStore& assets) : m_assets(assets) {}
@@ -186,16 +163,17 @@ GameRenderer::GameRenderer(AssetStore& assets) : m_assets(assets) {}
 bool GameRenderer::prepare(CharacterId character,
                            const LevelDefinition& level,
                            QString* error) {
-    if (character != CharacterId::Moon || level.id != LevelId::IcefieldMinimal) {
+    if (character != CharacterId::Moon ||
+        (level.id != LevelId::IcefieldMinimal && level.id != LevelId::Icefield)) {
         if (error) {
-            *error = QStringLiteral("B-02 only supports Moon / IcefieldMinimal");
+            *error = QStringLiteral("B-03 supports Moon / Icefield or IcefieldMinimal");
         }
         return false;
     }
     if (level.worldBounds.isEmpty() || level.playableBounds.isEmpty() ||
         !level.worldBounds.contains(level.playableBounds)) {
         if (error) {
-            *error = QStringLiteral("IcefieldMinimal has invalid map boundaries");
+            *error = QStringLiteral("Icefield has invalid map boundaries");
         }
         return false;
     }
@@ -245,6 +223,107 @@ bool GameRenderer::prepare(CharacterId character,
         return false;
     }
 
+    // Preserve the B-02 minimal level's existing optional-asset behavior.
+    // The full Icefield level must be render-ready for A-05: assets belonging
+    // to enabled wave phases, Moon effects, drops and HUD are mandatory.
+    const bool fullIcefield = level.id == LevelId::Icefield;
+    const bool needsElite = fullIcefield && level.wave.eliteEnemyCount > 0;
+    const bool needsBoss = fullIcefield && level.wave.bossEnabled;
+    auto optionalImage = [&](const QString& path, const QImage*& target) {
+        target = m_assets.loadImage(path, Transparency::BlackKey);
+    };
+    auto optionalGif = [&](const QString& path, const GifClip*& target) {
+        target = m_assets.loadGif(path);
+    };
+    auto imageForStage = [&](const QString& path, const QImage*& target,
+                             bool required, Transparency mode = Transparency::BlackKey) {
+        if (required) {
+            return requireImage(path, mode, target);
+        }
+        target = m_assets.loadImage(path, mode);
+        return true;
+    };
+    auto gifForStage = [&](const QString& path, const GifClip*& target,
+                           bool required) {
+        if (required) {
+            return requireGif(path, target);
+        }
+        optionalGif(path, target);
+        return true;
+    };
+
+    candidate.entities.enemies[0] = {candidate.minerIdle, candidate.minerWalk,
+                                    nullptr, nullptr, candidate.minerDeath, 96.0};
+    candidate.entities.moonIdle = candidate.moonIdle;
+    candidate.entities.moonWalk = candidate.moonWalk;
+    auto& ape = candidate.entities.enemies[1];
+    if (!gifForStage(QStringLiteral("character/冰原/大雪猿/大雪猿待机.gif"), ape.idle, needsElite) ||
+        !gifForStage(QStringLiteral("character/冰原/大雪猿/大雪猿行走.gif"), ape.walk, needsElite) ||
+        !imageForStage(QStringLiteral("character/冰原/大雪猿/大雪猿死亡.png"), ape.death, needsElite)) {
+        return false;
+    }
+    ape.drawSize = 128.0;
+
+    auto& boss = candidate.entities.enemies[2];
+    if (!gifForStage(QStringLiteral("character/冰原/雪山大猿王/雪山大猿王待机.gif"), boss.idle, needsBoss) ||
+        !gifForStage(QStringLiteral("character/冰原/雪山大猿王/雪山大猿王行走.gif"), boss.walk, needsBoss) ||
+        !gifForStage(QStringLiteral("character/冰原/雪山大猿王/雪山大猿王怒吼.gif"), boss.roar, needsBoss) ||
+        !gifForStage(QStringLiteral("character/冰原/雪山大猿王/雪山大猿王跳.gif"), boss.jump, needsBoss) ||
+        !imageForStage(QStringLiteral("character/冰原/雪山大猿王/雪山大猿王死亡.png"), boss.death, needsBoss)) {
+        return false;
+    }
+    boss.drawSize = 180.0;
+    if (!gifForStage(QStringLiteral("state/破防.gif"), candidate.entities.eliteBreak, needsElite)) {
+        return false;
+    }
+
+    candidate.entities.playerBullet = candidate.playerBullet;
+    candidate.entities.minerBullet = candidate.minerBullet;
+    optionalImage(QStringLiteral("character/爱神/矩形子弹-黄.png"), candidate.entities.loveBullet);
+    optionalImage(QStringLiteral("character/太阳神/太阳神剑气.png"), candidate.entities.sunSwordQi);
+    if (!imageForStage(QStringLiteral("character/冰原/雪山大猿王/十字形子弹-敌方.png"),
+                       candidate.entities.bossBullet, needsBoss) ||
+        !imageForStage(QStringLiteral("character/冰原/雪山大猿王/冰刺.png"),
+                       candidate.entities.iceSpike, needsBoss)) {
+        return false;
+    }
+
+    if (!imageForStage(QStringLiteral("state/status bar/能量.png"),
+                       candidate.entities.drops[0], fullIcefield) ||
+        !imageForStage(QStringLiteral("state/water/恢复药水.png"),
+                       candidate.entities.drops[1], fullIcefield) ||
+        !imageForStage(QStringLiteral("state/water/能量药水.png"),
+                       candidate.entities.drops[2], fullIcefield) ||
+        !imageForStage(QStringLiteral("state/water/生命药水.png"),
+                       candidate.entities.drops[3], fullIcefield)) {
+        return false;
+    }
+
+    if (!imageForStage(QStringLiteral("character/月神/月神火球.png"),
+                       candidate.entities.moonFireball, fullIcefield) ||
+        !imageForStage(QStringLiteral("character/月神/月神能量波.png"),
+                       candidate.entities.moonWave, fullIcefield) ||
+        !imageForStage(QStringLiteral("character/月神/月神魔法囚笼.png"),
+                       candidate.entities.moonCage, fullIcefield)) {
+        return false;
+    }
+    optionalGif(QStringLiteral("character/太阳神/阿波罗挥砍.gif"), candidate.entities.sunSlash);
+    optionalImage(QStringLiteral("character/太阳神/太阳神能量护盾.png"), candidate.entities.sunShield);
+    optionalImage(QStringLiteral("character/太阳神/太阳神暴击光环.png"), candidate.entities.sunHalo);
+    optionalImage(QStringLiteral("character/爱神/爱神恢复法阵.png"), candidate.entities.loveRecover);
+    optionalImage(QStringLiteral("character/爱神/爱神净化法阵.png"), candidate.entities.lovePurify);
+
+    if (!imageForStage(QStringLiteral("state/status bar/生命值.png"),
+                       candidate.hud.healthIcon, fullIcefield, Transparency::Alpha) ||
+        !imageForStage(QStringLiteral("state/status bar/护甲.png"),
+                       candidate.hud.armorIcon, fullIcefield, Transparency::Alpha) ||
+        !imageForStage(QStringLiteral("state/status bar/能量.png"),
+                       candidate.hud.energyIcon, fullIcefield, Transparency::Alpha) ||
+        !imageForStage(QStringLiteral("character/月神/月神魔法弓.png"),
+                       candidate.hud.ultimateIcon, fullIcefield, Transparency::Alpha)) {
+        return false;
+    }
+
     for (const ObstacleDefinition& obstacle : level.obstacles) {
         const ObstacleKind kind = obstacle.kind;
         if (kind == ObstacleKind::Torch) {
@@ -285,9 +364,6 @@ bool GameRenderer::prepare(CharacterId character,
 void GameRenderer::draw(QPainter& painter,
                         const GameState& state,
                         bool showMinimap) const {
-    // B-02 has no minimap content yet. B-03/B-04 will extend draw() without
-    // moving it into another window or drawing loop.
-    Q_UNUSED(showMinimap);
     if (!m_isPrepared || state.levelId != m_levelId ||
         state.player.character != m_character ||
         state.camera.logicalSize.isEmpty()) {
@@ -302,9 +378,18 @@ void GameRenderer::draw(QPainter& painter,
     drawEffects(painter, state);
     drawWorldSorted(painter, state);
     drawHud(painter, state);
+
+    if (showMinimap) {
+        MinimapRenderer::draw(
+            painter,
+            state,
+            m_worldBounds,
+            m_playableBounds
+        );
+    }
+
     painter.restore();
 }
-
 void GameRenderer::reset() {
     // No per-game display cache in this minimal implementation: frameAt()
     // uses only GameState::nowMs and each ActorPose::actionStartedAtMs.
@@ -596,16 +681,18 @@ void GameRenderer::drawEffects(QPainter& painter, const GameState& state) const 
 
 void GameRenderer::drawWorldSorted(QPainter& painter,
                                    const GameState& state) const {
-    enum class Kind { Obstacle, Attack, Enemy, Player };
+    enum class Kind { Obstacle, Attack, Enemy, Player, Drop, Effect };
     struct Item {
         Kind kind;
         std::size_t index;
         qreal depth;
+        int spikeIndex = -1;
     };
 
     std::vector<Item> queue;
     queue.reserve(state.obstacles.size() + state.enemies.size() +
-                  state.attacks.size() + 1);
+                  state.attacks.size() + state.drops.size() +
+                  state.effects.size() * 8 + 1);
     for (std::size_t i = 0; i < state.obstacles.size(); ++i) {
         const ObstacleState& obstacle = state.obstacles[i];
         if (!obstacle.destroyed && obstacle.definition.kind != ObstacleKind::Rail) {
@@ -617,31 +704,37 @@ void GameRenderer::drawWorldSorted(QPainter& painter,
     for (std::size_t i = 0; i < state.attacks.size(); ++i) {
         queue.push_back({Kind::Attack, i, state.attacks[i].worldPosition.y()});
     }
+    for (std::size_t i = 0; i < state.drops.size(); ++i) {
+        if (state.drops[i].active) {
+            queue.push_back({Kind::Drop, i, state.drops[i].worldPosition.y()});
+        }
+    }
+    for (std::size_t i = 0; i < state.effects.size(); ++i) {
+        const EffectView& effect = state.effects[i];
+        if (effect.endsAtMs > 0 && state.nowMs >= effect.endsAtMs) continue;
+        if (effect.kind == EffectKind::MoonRain ||
+            effect.kind == EffectKind::MoonCharge) continue; // ground layer
+        if (effect.kind == EffectKind::IceSpikeRow) {
+            const int count = WorldEntityRenderer::visibleSpikeCount(effect);
+            for (int spike = 0; spike < count; ++spike) {
+                const qreal y = effect.worldPosition.y() +
+                                effect.direction.y() * (86.0 * spike);
+                queue.push_back({Kind::Effect, i, y, spike});
+            }
+        } else {
+            queue.push_back({Kind::Effect, i, effect.worldPosition.y()});
+        }
+    }
     for (std::size_t i = 0; i < state.enemies.size(); ++i) {
         const EnemyState& enemy = state.enemies[i];
         if (!enemy.visible) {
             continue;
         }
-        // Original code sorts actors by a rendered foot position. Use the
-        // published center plus a display-height foot offset, not the
-        // collision shape; exact constants require original-image comparison.
-        const bool dead = !enemy.alive || enemy.pose.action == ActorAction::Dead;
-        const GifClip* clip = enemy.pose.action == ActorAction::Walk
-            ? m_preparedAssets.minerWalk : m_preparedAssets.minerIdle;
-        const QImage* frame = dead ? m_preparedAssets.minerDeath
-            : (clip ? &frameAt(*clip, state.nowMs, enemy.pose.actionStartedAtMs) : nullptr);
-        const qreal height = frame ? fittedSize(frame->size(), 96.0, 108.0).height() : 0.0;
-        queue.push_back({Kind::Enemy, i, enemy.pose.worldPosition.y() + height * 3.0 / 8.0});
+        queue.push_back({Kind::Enemy, i,
+            WorldEntityRenderer::enemyFootDepth(enemy, m_preparedAssets.entities)});
     }
     const ActorPose& pose = state.player.pose;
-    const bool playerDead = pose.action == ActorAction::Dead || state.player.hp <= 0;
-    const GifClip* playerClip = (pose.action == ActorAction::Walk || pose.action == ActorAction::Dash)
-        ? m_preparedAssets.moonWalk : m_preparedAssets.moonIdle;
-    const QImage* playerFrame = playerDead ? m_preparedAssets.moonDeath
-        : (playerClip ? &frameAt(*playerClip, state.nowMs, pose.actionStartedAtMs) : nullptr);
-    const qreal playerHeight = playerFrame
-        ? fittedSize(playerFrame->size(), 96.0, 96.0).height() : 0.0;
-    queue.push_back({Kind::Player, 0, pose.worldPosition.y() + playerHeight * 3.0 / 8.0});
+    queue.push_back({Kind::Player, 0, pose.worldPosition.y() + 26.0});
     std::stable_sort(queue.begin(), queue.end(), [](const Item& a, const Item& b) {
         return a.depth < b.depth;
     });
@@ -689,7 +782,7 @@ void GameRenderer::drawWorldSorted(QPainter& painter,
                     painter,
                     *image,
                     playerPose.worldPosition,
-                    fittedSize(image->size(), 96.0, 96.0),
+                    QSizeF(96.0, 96.0),
                     camera,
                     !playerPose.faceRight
                 );
@@ -697,74 +790,24 @@ void GameRenderer::drawWorldSorted(QPainter& painter,
             drawMoonChargeCountdown(painter, state);
 
         } else if (item.kind == Kind::Enemy) {
-            const EnemyState& enemy = state.enemies[item.index];
-            // The minimal level only spawns one normal Miner. Other enemy
-            // kinds are deliberately not substituted with an incorrect sprite.
-            if (enemy.kind != EnemyKind::Miner) {
-                continue;
-            }
-            const bool dead = !enemy.alive || enemy.pose.action == ActorAction::Dead;
-            const bool walking = enemy.pose.action == ActorAction::Walk;
-            const QImage* image = nullptr;
-            if (dead) {
-                image = m_preparedAssets.minerDeath;
-            } else {
-                const GifClip* clip = walking ? m_preparedAssets.minerWalk
-                                              : m_preparedAssets.minerIdle;
-                if (clip) {
-                    image = &frameAt(*clip, state.nowMs, enemy.pose.actionStartedAtMs);
-                }
-            }
-            if (image) {
-                const QSizeF size = fittedSize(image->size(), 96.0, 108.0);
-                drawAtWorldCenter(painter, *image, enemy.pose.worldPosition,
-                    size, camera, !enemy.pose.faceRight);
-                if (enemy.alive && enemy.maxHp > 0) {
-                    const QPointF center = worldToLogical(enemy.pose.worldPosition, camera);
-                    drawHpBar(painter, center.x() - 22.0,
-                              center.y() - size.height() / 2.0 - 9.0,
-                              44.0, 4.0, enemy.hp, enemy.maxHp);
-                }
-            }
+            WorldEntityRenderer::drawEnemy(
+                painter, state, state.enemies[item.index], m_preparedAssets.entities);
         } else if (item.kind == Kind::Attack) {
-            const AttackView& attack = state.attacks[item.index];
-            const QImage* image = nullptr;
-            switch (attack.kind) {
-            case AttackKind::PlayerBullet:
-                image = m_preparedAssets.playerBullet;
-                break;
-            case AttackKind::MinerBullet:
-                image = m_preparedAssets.minerBullet;
-                break;
-            default:
-                // Other kinds are outside B-02's supported configuration.
-                break;
-            }
-            if (image) {
-                drawAtWorldCenter(painter, *image, attack.worldPosition,
-                    fittedSize(image->size(), 32.0, 32.0), camera,
-                    false, attack.angleDegrees);
-            }
+            WorldEntityRenderer::drawAttack(
+                painter, state, state.attacks[item.index], m_preparedAssets.entities);
+        } else if (item.kind == Kind::Drop) {
+            WorldEntityRenderer::drawDrop(
+                painter, state, state.drops[item.index], m_preparedAssets.entities);
+        } else if (item.kind == Kind::Effect) {
+            WorldEntityRenderer::drawEffect(
+                painter, state, state.effects[item.index], m_preparedAssets.entities,
+                item.spikeIndex);
         }
     }
 }
 
 void GameRenderer::drawHud(QPainter& painter, const GameState& state) const {
-    painter.save();
-    QFont hudFont(QStringLiteral("Arial"));
-    hudFont.setPixelSize(14);
-    painter.setFont(hudFont);
-    painter.fillRect(QRectF(12.0, 12.0, 248.0, 42.0),
-                     QColor(13, 24, 37, 220));
-    painter.setPen(Qt::white);
-    painter.drawText(QRectF(16.0, 20.0, 42.0, 24.0),
-                     Qt::AlignCenter, QStringLiteral("HP"));
-    drawHpBar(painter, 65.0, 25.0, 180.0, 16.0,
-              state.player.hp, state.player.maxHp);
-    painter.setPen(Qt::white);
-    painter.drawText(QRectF(65.0, 25.0, 180.0, 16.0), Qt::AlignCenter,
-        QStringLiteral("%1 / %2").arg(state.player.hp).arg(state.player.maxHp));
-    painter.restore();
+    HudRenderer::draw(painter, state, m_preparedAssets.hud);
 }
 
 } // namespace QtPort

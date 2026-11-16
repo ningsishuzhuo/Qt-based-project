@@ -1,6 +1,8 @@
 #pragma once
 
 #include "game/level/level_definition.h"
+#include "render/hud_renderer.h"
+#include "render/world_entity_renderer.h"
 
 #include <QRectF>
 #include <QString>
@@ -16,13 +18,13 @@ class AssetStore;
 struct GifClip;
 struct GameState;
 
-// B-02 public entry point. SceneController owns this object per game;
+// Presentation entry point. SceneController owns this object per game;
 // the referenced AssetStore is shared across games and must outlive it.
 class GameRenderer final {
 public:
     explicit GameRenderer(AssetStore& assets);
 
-    // Prepare minimal Icefield resources transactionally. On failure the
+    // Prepare Icefield resources transactionally. On failure the
     // previous configuration and resource references remain unchanged.
     bool prepare(CharacterId character,
                  const LevelDefinition& level,
@@ -51,6 +53,8 @@ private:
         const QImage* moonRainAimCircle = nullptr;
         const QImage* moonRainArrow = nullptr;
         const GifClip* torch = nullptr;
+        HudAssets hud;
+        WorldEntityAssets entities;
         std::map<ObstacleKind, const QImage*> obstacles;
     };
 

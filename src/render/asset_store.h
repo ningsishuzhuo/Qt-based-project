@@ -22,7 +22,9 @@ struct GifClip {
 
 class AssetStore {
 public:
-    AssetStore() = default;
+    // The default uses the executable's assets directory. An explicit root
+    // also lets renderer tests exercise a deliberately incomplete asset set.
+    explicit AssetStore(QString assetRoot = {});
     ~AssetStore();
 
     AssetStore(const AssetStore&) = delete;
@@ -44,6 +46,8 @@ public:
     void clear();
 
 private:
+    QString resolvePath(const QString& relativePath) const;
+
     struct ImageKey {
         QString path;
         Transparency transparency;
@@ -55,6 +59,7 @@ private:
     std::map<QString, GifClip> gifs_;
     std::map<QString, int> fonts_;
     std::set<int> registeredFontIds_;
+    QString assetRoot_;
 };
 
 const QImage& frameAt(

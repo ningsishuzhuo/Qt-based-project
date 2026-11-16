@@ -1,0 +1,53 @@
+name: Qt macOS (B-03)
+
+# Run the macOS checks on the existing B-03 branch and pull request.
+on:
+  push:
+    branches:
+      - feat/b03-map-enemies-hud
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    env:
+      QT_QPA_PLATFORM: offscreen
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Qt 6.12.0 and Multimedia
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.12.0'
+          host: mac
+          target: desktop
+          arch: clang_64
+          modules: qtmultimedia
+          cache: false
+
+      - name: Configure Qt application and tests
+        run: |
+          cmake -S . -B build/ci-macos -G "Unix Makefiles" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" \
+            -DBUILD_TESTING=ON
+
+      - name: Build all targets
+        run: cmake --build build/ci-macos --parallel 3
+
+      - name: Recheck the two macOS Boss regressions
+        run: |
+          ./build/ci-macos/qt_port_game_tests bossSpikeTelegraphDoesNotDamageBeforeActive
+          ./build/ci-macos/qt_port_game_tests bossCrossRingSpawnsConfiguredProjectiles
+
+      - name: Run the complete CTest suite
+        run: ctest --test-dir build/ci-macos --output-on-failure

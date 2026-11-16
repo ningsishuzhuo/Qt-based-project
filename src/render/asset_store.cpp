@@ -3,6 +3,7 @@
 #include "../platform/resource_paths.h"
 
 #include <QColor>
+#include <QDir>
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QImageReader>
@@ -65,6 +66,15 @@ QImage applyTransparency(QImage image, Transparency mode) {
 
 } // namespace
 
+AssetStore::AssetStore(QString assetRoot)
+    : assetRoot_(std::move(assetRoot)) {}
+
+QString AssetStore::resolvePath(const QString& relativePath) const {
+    return assetRoot_.isEmpty()
+        ? ResourcePaths::file(relativePath)
+        : QDir(assetRoot_).filePath(relativePath);
+}
+
 AssetStore::~AssetStore() {
     clear();
 }
@@ -97,7 +107,7 @@ const QImage* AssetStore::loadImage(
     }
 
     const QString absolutePath =
-        ResourcePaths::file(relativePath);
+        resolvePath(relativePath);
 
     QImageReader reader(absolutePath);
 
@@ -140,7 +150,7 @@ const GifClip* AssetStore::loadGif(
     }
 
     const QString absolutePath =
-        ResourcePaths::file(relativePath);
+        resolvePath(relativePath);
 
     QImageReader reader(absolutePath);
 
@@ -228,7 +238,7 @@ int AssetStore::loadFont(
     }
 
     const QString absolutePath =
-        ResourcePaths::file(relativePath);
+        resolvePath(relativePath);
 
     const int fontId =
         QFontDatabase::addApplicationFont(absolutePath);

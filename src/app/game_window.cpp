@@ -4,6 +4,7 @@
 #include "render/game_renderer.h"
 
 #include <QCloseEvent>
+#include <QEvent>
 #include <QFocusEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -71,6 +72,26 @@ GameWindow::GameWindow(QWidget *parent, LevelId launchLevel)
     m_timer.start();
 }
 
+bool GameWindow::event(QEvent *event) {
+    // QWidget normally uses Tab for focus traversal, which can swallow the
+    // original game's hold-to-view minimap key before keyPressEvent sees it.
+    if (event->type() == QEvent::KeyPress ||
+        event->type() == QEvent::KeyRelease) {
+        auto *key = static_cast<QKeyEvent *>(event);
+        if (key->key() == Qt::Key_Tab) {
+            if (!key->isAutoRepeat()) {
+                if (event->type() == QEvent::KeyPress)
+                    m_input.keyPressed(key->key());
+                else
+                    m_input.keyReleased(key->key());
+            }
+            event->accept();
+            return true;
+        }
+    }
+    return QWidget::event(event);
+}
+
 void GameWindow::paintEvent(QPaintEvent *) {
     QPainter painter(this);
     painter.fillRect(rect(), QColor(32, 36, 48));
@@ -106,7 +127,10 @@ void GameWindow::paintEvent(QPaintEvent *) {
                 QStringLiteral("Final Project"));
         }
     } else if (context.scene == SceneId::Playing && m_sceneController.renderer() && m_sceneController.gameState()) {
-        m_sceneController.renderer()->draw(painter, *m_sceneController.gameState(), false);
+        // Original minimap: hold Tab to display, release to close.
+        m_sceneController.renderer()->draw(
+            painter, *m_sceneController.gameState(),
+            m_input.isDown(Qt::Key_Tab));
     } else {
         m_ui.draw(painter, context);
     }
