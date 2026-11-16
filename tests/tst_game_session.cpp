@@ -304,9 +304,11 @@ class GameSessionTest final : public QObject {
     void zeroRadiusMoonRainDoesNotHitButShortCrossStepClickDoes();
     void moonMagicCageUsesOriginalIntegerMovementAndAttackDelay();
     void moonMagicCageRestoresChaseSpeedAfterDuration();
+    void moonMagicCagePreservesSnowApeSpecialSlowMovement();
     void allCharactersSupportLogicalUpdates();
     void sunUltimateSlashAndCooldownUseOriginalTiming();
     void sunSlashFollowsPlayerWithoutRepeatingDamage();
+    void sunSlashUsesPostMovementOriginAtRangeBoundary();
     void sunUltimateRequiresFiveEnergyForSwordQi();
     void sunUltimateSwordQiHitsAndMissesAtFixedTimes();
     void loveUltimateFiresPairedBulletsAndTracksDuration();
@@ -1111,6 +1113,81 @@ void GameSessionTest::moonMagicCageRestoresChaseSpeedAfterDuration() {
                          [](const EffectView &effect) { return effect.kind == EffectKind::MoonCage; }));
 }
 
+void GameSessionTest::moonMagicCagePreservesSnowApeSpecialSlowMovement() {
+    const LevelDefinition level = combatLevel(0, 1, false);
+    const auto hitWithSeed = [&level](GameSession &candidate, quint32 seed, QString *candidateError) {
+        if (!startCharacterCombatSession(candidate, level,
+                                         {{EnemyKind::SnowApe, EnemyTier::Elite, QPointF(1850.0, 1200.0)}},
+                                         CharacterId::Moon, candidateError, seed)) {
+            return false;
+        }
+        InputFrame attackPress;
+        attackPress.heldActions.insert(InputAction::Attack);
+        attackPress.events.push_back(
+            attackEvent(InputEventKind::Pressed, 1, enemyLogicalPosition(*candidate.state()), true));
+        if (!runSessionStep(candidate, attackPress, 0, candidateError)) {
+            return false;
+        }
+        InputFrame attackRelease;
+        attackRelease.events.push_back(
+            attackEvent(InputEventKind::Released, 2, enemyLogicalPosition(*candidate.state()), true));
+        return runSessionStep(candidate, attackRelease, 30, candidateError);
+    };
+
+    quint32 cageSeed = 0;
+    bool foundCageSeed = false;
+    for (quint32 seed = 0; seed < 64 && !foundCageSeed; ++seed) {
+        GameSession probe;
+        QString probeError;
+        QVERIFY2(hitWithSeed(probe, seed, &probeError), qPrintable(probeError));
+        foundCageSeed = std::any_of(probe.state()->effects.cbegin(), probe.state()->effects.cend(),
+                                    [](const EffectView &effect) { return effect.kind == EffectKind::MoonCage; });
+        cageSeed = seed;
+    }
+    QVERIFY2(foundCageSeed, "The fixed seed range did not trigger the Moon Cage passive on a Snow Ape.");
+
+    GameSession session;
+    QString error;
+    QVERIFY2(hitWithSeed(session, cageSeed, &error), qPrintable(error));
+    GameState *state = const_cast<GameState *>(session.state());
+    QVERIFY(std::any_of(state->effects.cbegin(), state->effects.cend(),
+                        [](const EffectView &effect) { return effect.kind == EffectKind::MoonCage; }));
+    state->player.hp = state->player.maxHp;
+    state->player.pose.worldPosition = state->enemies.front().pose.worldPosition - QPointF(100.0, 0.0);
+
+    qint64 nowMs = 60;
+    bool sawWindup = false;
+    bool sawSlam = false;
+    bool returnedToIdle = false;
+    for (; nowMs <= 4000; nowMs += 30) {
+        QVERIFY2(runSessionStep(session, InputFrame{}, nowMs, &error), qPrintable(error));
+        sawWindup = sawWindup || state->enemies.front().pose.action == ActorAction::AttackWindup;
+        sawSlam = sawSlam || state->enemies.front().pose.action == ActorAction::Slam;
+        if (sawSlam && state->enemies.front().pose.action == ActorAction::Idle) {
+            returnedToIdle = true;
+            break;
+        }
+    }
+    QVERIFY2(sawWindup && returnedToIdle, "The fixed-time Snow Ape attack did not complete before the cage expired.");
+
+    EnemyState &ape = state->enemies.front();
+    state->player.pose.worldPosition = ape.pose.worldPosition - QPointF(100.0, 0.0);
+    const QPointF beforeNormalSlowStep = ape.pose.worldPosition;
+    nowMs += 30;
+    QVERIFY2(runSessionStep(session, InputFrame{}, nowMs, &error), qPrintable(error));
+    QCOMPARE(std::hypot(ape.pose.worldPosition.x() - beforeNormalSlowStep.x(),
+                        ape.pose.worldPosition.y() - beforeNormalSlowStep.y()),
+             0.55);
+
+    ape.breakStateActive = true;
+    const QPointF beforeBrokenSlowStep = ape.pose.worldPosition;
+    nowMs += 30;
+    QVERIFY2(runSessionStep(session, InputFrame{}, nowMs, &error), qPrintable(error));
+    QCOMPARE(std::hypot(ape.pose.worldPosition.x() - beforeBrokenSlowStep.x(),
+                        ape.pose.worldPosition.y() - beforeBrokenSlowStep.y()),
+             0.75);
+}
+
 void GameSessionTest::allCharactersSupportLogicalUpdates() {
     QString error;
     for (CharacterId character : {CharacterId::Moon, CharacterId::Sun, CharacterId::Love}) {
@@ -1198,6 +1275,45 @@ void GameSessionTest::sunSlashFollowsPlayerWithoutRepeatingDamage() {
     QCOMPARE(slashAfterMove->endsAtMs, slashSnapshot.endsAtMs);
     QCOMPARE(session.state()->enemies.front().hp, hpAfterHit);
     QCOMPARE(session.result().outcome, GameOutcome::None);
+}
+
+void GameSessionTest::sunSlashUsesPostMovementOriginAtRangeBoundary() {
+    const LevelDefinition level = combatLevel(0, 1, false);
+    GameSession session;
+    QString error;
+    QVERIFY2(startCharacterCombatSession(session, level,
+                                         {{EnemyKind::SnowApe, EnemyTier::Elite, QPointF(1800.0, 1200.0)}},
+                                         CharacterId::Sun, &error, 47),
+             qPrintable(error));
+
+    GameState *state = const_cast<GameState *>(session.state());
+    const qreal playerMaxX = level.playableBounds.right() - 34.0;
+    const QPointF playerBeforeMove(playerMaxX - 4.0, 1200.0);
+    state->player.pose.worldPosition = playerBeforeMove;
+    state->camera.worldTopLeft = QPointF(level.worldBounds.right() - state->camera.logicalSize.width(), 900.0);
+    EnemyState &ape = state->enemies.front();
+    const int hpBefore = ape.hp;
+    ape.alive = false;
+
+    const QPointF targetWorld = playerBeforeMove - QPointF(200.0, 0.0);
+    InputFrame moveAndAttack;
+    moveAndAttack.heldActions.insert(InputAction::MoveRight);
+    moveAndAttack.events.push_back(
+        attackEvent(InputEventKind::Pressed, 1, targetWorld - state->camera.worldTopLeft, true));
+    QVERIFY2(session.updateActors(moveAndAttack, 30, &error), qPrintable(error));
+    QCOMPARE(state->player.pose.worldPosition.x(), playerMaxX);
+    QVERIFY(state->player.pose.worldPosition.x() > playerBeforeMove.x());
+
+    const auto slash = std::find_if(state->effects.cbegin(), state->effects.cend(),
+                                    [](const EffectView &effect) { return effect.kind == EffectKind::SunSlash; });
+    QVERIFY(slash != state->effects.cend());
+    QCOMPARE(slash->worldPosition, state->player.pose.worldPosition + slash->direction * 32.0);
+
+    ape.pose.worldPosition = playerBeforeMove - QPointF(140.0, 0.0);
+    ape.hp = ape.maxHp;
+    ape.alive = true;
+    QVERIFY2(session.updateCombat(30, &error), qPrintable(error));
+    QCOMPARE(ape.hp, hpBefore);
 }
 
 void GameSessionTest::sunUltimateRequiresFiveEnergyForSwordQi() {
@@ -1676,6 +1792,9 @@ void GameSessionTest::sunCriticalPassiveTriggersOnFourthSuccessfulSlash() {
         const EnemyState boss = findEnemy(*session.state(), EnemyKind::SnowApeKing);
         const QPointF target = boss.pose.worldPosition - session.state()->camera.worldTopLeft;
         const int hpBefore = boss.hp;
+        if (slash == 3) {
+            const_cast<GameState *>(session.state())->player.energy = 1.0F;
+        }
         InputFrame press;
         press.events.push_back(attackEvent(InputEventKind::Pressed, sequence++, target, true));
         QVERIFY2(runSessionStep(session, press, nextSlashAtMs, &error), qPrintable(error));
@@ -1686,7 +1805,7 @@ void GameSessionTest::sunCriticalPassiveTriggersOnFourthSuccessfulSlash() {
             QCOMPARE(session.state()->player.energy, 100.0F);
         } else {
             QCOMPARE(session.state()->player.sunCriticalHitCount, 0);
-            QCOMPARE(session.state()->player.energy, 98.0F);
+            QCOMPARE(session.state()->player.energy, 0.0F);
         }
 
         InputFrame release;

@@ -463,16 +463,15 @@ qreal enemyMovementSpeed(const EnemyState &enemy, qreal baseSpeed) {
                                                                       : baseSpeed;
 }
 
-qreal enemyMoonCageMovementSpeed(const EnemyRuntime &runtime, qint64 nowMs, qreal baseSpeed) {
+qreal enemyMoonCageMovementSpeed(const EnemyRuntime &runtime, qint64 nowMs, int baseSpeed) {
     if (runtime.moonCageEndsAtMs <= nowMs) {
-        return baseSpeed;
+        return static_cast<qreal>(baseSpeed);
     }
-    const int integerSpeed = static_cast<int>(baseSpeed);
-    return static_cast<qreal>(std::max(1, integerSpeed * kMoonMagicCageMovePercent / 100));
+    return static_cast<qreal>(std::max(1, baseSpeed * kMoonMagicCageMovePercent / 100));
 }
 
 qreal enemyMovementSpeedWithMoonCage(const EnemyState &enemy, const EnemyRuntime &runtime, qint64 nowMs,
-                                     qreal baseSpeed) {
+                                     int baseSpeed) {
     return enemyMovementSpeed(enemy, enemyMoonCageMovementSpeed(runtime, nowMs, baseSpeed));
 }
 
@@ -1240,7 +1239,7 @@ void updateMeleeEnemy(EnemyState &enemy, EnemyRuntime &runtime, GameState &state
                               ? enemyMovementSpeedWithMoonCage(enemy, runtime, nowMs, 3.0)
                           : distanceSquared > kSnowApeCloseHoldDistance * kSnowApeCloseHoldDistance
                               ? enemyMovementSpeedWithMoonCage(enemy, runtime, nowMs, 2.0)
-                              : enemyMoonCageMovementSpeed(runtime, nowMs, enemy.breakStateActive ? 0.75 : 0.55);
+                              : (enemy.breakStateActive ? 0.75 : 0.55);
     const QPointF before = enemy.pose.worldPosition;
     moveEnemyTo(enemy, anchor, maxStep, state, level);
     updateEnemyFacing(enemy, player);
@@ -3093,6 +3092,10 @@ bool GameSession::updateActors(const InputFrame &input, qint64 nowMs, QString *e
         }
     }
     updateAttachedPlayerEffects(state);
+    // The slash visual follows the player after this step's movement; resolve its hit from that same position.
+    for (PendingSunSlash &slash : m_session->pendingSunSlashes) {
+        slash.origin = state.player.pose.worldPosition;
+    }
     m_session->actorsUpdated = true;
     m_session->activeStepMs = nowMs;
     return true;
