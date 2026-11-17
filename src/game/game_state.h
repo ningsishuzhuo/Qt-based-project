@@ -34,9 +34,14 @@ struct PlayerState {
     int maxArmor = 0;
     int maxEnergy = 0;
     float energy = 0.0F;
+    qint64 attackReadyAtMs = 0;
+    qint64 skillReadyAtMs = 0;
     qint64 ultimateReadyAtMs = 0;
     qint64 dashReadyAtMs = 0;
+    qint64 dashStartedAtMs = 0;
+    int sunCriticalHitCount = 0;
     bool charging = false;
+    bool dashing = false;
     bool ultimateActive = false;
     std::optional<qint64> chargeStartedAtMs;
     std::optional<qint64> ultimateEndsAtMs;
@@ -54,7 +59,7 @@ struct EnemyState {
     bool breakStateActive = false;
 };
 
-enum class AttackKind { PlayerBullet, LoveBullet, SunSwordQi, MinerBullet, BossCrossBullet };
+enum class AttackKind { PlayerBullet, LoveBullet, LoveUltimateBullet, SunSwordQi, MinerBullet, BossCrossBullet };
 
 struct AttackView {
     EntityId id = 0;

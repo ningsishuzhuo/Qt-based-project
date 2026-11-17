@@ -200,10 +200,10 @@ GameState 最低公开字段如下。D 在内部持有可写实例，A/B/C 从 c
 | GameState | qint64 nowMs，LevelId levelId，BattlePhase phase，CameraState camera，PlayerState player，GameResult result，以及 enemies/attacks/effects/drops/obstacles 五个对应类型的 std::vector |
 | ActorPose | QPointF worldPosition，bool faceRight，ActorAction action，qint64 actionStartedAtMs |
 | ActorAction | 枚举 Idle、Walk、Dash、Charge、Cast、AttackWindup、Attack、Slam、Roar、Jump、Dead |
-| PlayerState | CharacterId character，ActorPose pose，int hp/maxHp/armor/maxArmor/maxEnergy，float energy，qint64 ultimateReadyAtMs/dashReadyAtMs，bool charging/ultimateActive，optional<qint64> chargeStartedAtMs/ultimateEndsAtMs |
+| PlayerState | CharacterId character，ActorPose pose，int hp/maxHp/armor/maxArmor/maxEnergy/sunCriticalHitCount，float energy，qint64 attackReadyAtMs/skillReadyAtMs/ultimateReadyAtMs/dashReadyAtMs/dashStartedAtMs，bool charging/dashing/ultimateActive，optional<qint64> chargeStartedAtMs/ultimateEndsAtMs |
 | EnemyState | EntityId id，EnemyKind kind，EnemyTier tier，ActorPose pose，int hp/maxHp，bool alive/visible，bool breakStateActive（雪猿破防状态，供状态读取方展示）。visible 由 D 按统一视野与数量配额计算 |
 | AttackView | EntityId id，AttackKind kind，QPointF worldPosition/worldVelocity，qreal angleDegrees，qint64 startedAtMs/hitArmedAtMs，int damage。worldVelocity 为每个 30ms 逻辑步的世界位移；hitArmedAtMs 为允许命中的逻辑时间；damage 单位为生命点，攻击已消费后为 0 |
-| AttackKind | 枚举 PlayerBullet、LoveBullet、SunSwordQi、MinerBullet、BossCrossBullet |
+| AttackKind | 枚举 PlayerBullet、LoveBullet、LoveUltimateBullet、SunSwordQi、MinerBullet、BossCrossBullet。LoveUltimateBullet 保留原版强化弹素材状态，即使大招结束后仍在飞行也不改变种类 |
 | EffectView | EntityId id，EffectKind kind，EffectPhase phase，QPointF worldPosition/targetWorldPosition/direction，QSizeF worldSize，qreal radius/angleDegrees/opacity，qint64 startedAtMs/endsAtMs，int revealedCount，optional<ActorPose> actorPose。残影使用生成时的 actorPose |
 | EffectKind | 枚举 DashAfterimage、SunSlash、SunCriticalHalo、SunShield、MoonCharge、MoonRain、MoonFireball、MoonWave、MoonCage、LoveRecover、LovePurify、Shockwave、EmpoweredShockwave、IceSpikeRow、ArmorBreak |
 | EffectPhase | 枚举 Telegraph、Active、Fading，由 D 给出当前表现阶段 |
@@ -211,6 +211,8 @@ GameState 最低公开字段如下。D 在内部持有可写实例，A/B/C 从 c
 | ObstacleState | EntityId id，ObstacleDefinition definition，int hp，bool destroyed，供碰撞和绘图共用 |
 
 energy 的单位为能量点，与 maxEnergy 同尺度。maxEnergy 为角色定义中的正整数，energy 为有限 float，范围为 [0, maxEnergy]，初始化为 float(maxEnergy)。D 保留单精度小数参与耗能和恢复，每次修改后钳制范围，不逐步取整。B 的 HUD 比例使用 energy/maxEnergy，显示取整不回写逻辑。数值文字的原版取整方式待 B 核对确认。
+
+D-04 补充的 PlayerState 时间字段均为统一单调毫秒时间：attackReadyAtMs 和 skillReadyAtMs 表示对应普攻/技能下一次允许触发的最早时间；ultimateReadyAtMs、dashReadyAtMs 同理；dashStartedAtMs 在 dashing=true 时表示本次冲刺起点，dashing=false 时仅供历史动作显示。sunCriticalHitCount 范围为 0～3，表示太阳神下一击被动强化前已累计的成功命中数。ActorPose.action 表示当前主要动作；charging、dashing、ultimateActive 和对应 EffectView 表示可并行的持续状态，B 读取完整逻辑步后的状态，不自行推导伤害或冷却。
 
 技能真实伤害和冷却由 D 内部计算，B 按公开状态显示。角度使用度，正方向为逻辑画面中的顺时针，opacity 范围为 0～1。B 按种类查找缓存素材与绘图大小，D 保留原版碰撞半径及攻击规则。
 
@@ -262,7 +264,7 @@ applyStage 先校验整批种类、层级、出生点与阶段，以及命令是
 
 start 只在 Ready 阶段调用，构造 InitialNormal 并通过 applyStage 生成敌人。advance 每步在 updateActors 后调用一次，读取 D 的 phase、存活敌人和结果。无需切换或本局已结束时返回 true。失败返回 false 并填写 error。生成命令应用失败时，A 的出生随机序列恢复到该调用前。
 
-InitialNormal 按 LevelDefinition.wave 的数量与网格参数生成。正式 Icefield 配置为 5×10 网格、40 个普通矿工和 10 个精英大雪猿。A 给出按原版分布采样的世界出生点，D 按实体半径修正障碍碰撞后，依 startNormalBattleWithSixEnemies 保留距离玩家最近的最多 6 个存活敌人。其他对象按原版标记死亡。成功后 phase=NormalFight。
+InitialNormal 按 LevelDefinition.wave 的数量与网格参数生成。正式 Icefield 配置为 5×10 网格、40 个普通矿工和 10 个精英大雪猿。默认开启 startNormalBattleWithSixEnemies，D 按实体半径修正障碍碰撞后，仅保留距离玩家最近的最多 6 个存活敌人，其他对象按原版标记死亡；显式设为 false 时，全部 50 个敌人保持存活。成功后 phase=NormalFight。进入 Boss 阶段时始终按配置生成完整的 40 个普通矿工和 10 个精英大雪猿，另生成一个 Boss，不受该初始阶段测试开关影响。
 
 NormalFight 中，advance 在 bossEnabled=true 且非 Boss 存活数严格小于 bossSwitchAliveThreshold 时发出 EnterBoss。正式 Icefield 的阈值为 5。该命令原子替换非 Boss 敌人组为配置中的普通/精英组合，正式配置为 40+10，并生成一个雪山大猿王，phase=BossFight。第二次普通敌人生成使用完整组合。玩家、障碍、既有投射物保持该时刻状态。阶段变化使后续 advance 保持 BossFight，避免重复生成。
 
