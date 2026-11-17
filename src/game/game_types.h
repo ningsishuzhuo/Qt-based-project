@@ -18,7 +18,7 @@ using EntityId = quint64;
 
 struct RuntimeFlags {
     bool infinitePlayerEnergy = false;
-    bool startNormalBattleWithSixEnemies = false;
+    bool startNormalBattleWithSixEnemies = true;
     bool showAuxiliaryHudText = false;
 };
 
