@@ -257,6 +257,8 @@ private slots:
     void fullIcefieldPrepareSucceeds();
     void missingFullIcefieldAssetPreservesPreviousScene();
     void iceSpikeExpansionMatchesOriginalEndpoints();
+    void resetDoesNotRetainPreviousGameEffects();
+    void allCharactersCanPrepareAndDraw();
 };
 
 void GameRendererTest::minimalSnapshotDrawAndRepeat() {
@@ -716,7 +718,9 @@ void GameRendererTest::failedPrepareKeepsPreviouslyPreparedScene() {
     const GameState state = sampleSnapshot(level);
     const QImage before = renderToImage(renderer, state);
 
-    QVERIFY(!renderer.prepare(CharacterId::Sun, level, &error));
+    LevelDefinition invalidLevel = level;
+    invalidLevel.worldBounds = QRectF();
+    QVERIFY(!renderer.prepare(CharacterId::Sun, invalidLevel, &error));
     QVERIFY2(!error.isEmpty(), "Failed prepare must report a reason");
     QVERIFY2(renderToImage(renderer, state) == before,
              "Failed prepare changed the previously prepared renderer");
@@ -828,6 +832,98 @@ void GameRendererTest::iceSpikeExpansionMatchesOriginalEndpoints() {
     QCOMPARE(WorldEntityRenderer::visibleSpikeCount(row), 1);
     row.worldSize.setWidth(-1.0);
     QCOMPARE(WorldEntityRenderer::visibleSpikeCount(row), 0);
+}
+
+void GameRendererTest::resetDoesNotRetainPreviousGameEffects() {
+    AssetStore assets;
+    GameRenderer renderer(assets);
+
+    const LevelDefinition level = minimalLevel();
+    QString error;
+
+    QVERIFY2(
+        renderer.prepare(CharacterId::Moon, level, &error),
+        qPrintable(error)
+    );
+
+    // A snapshot without temporary effects.
+    GameState cleanState = sampleSnapshot(level);
+    cleanState.effects.clear();
+
+    const QImage cleanImage = renderToImage(renderer, cleanState);
+
+    // Simulate a dash afterimage from the previous game.
+    GameState oldState = cleanState;
+
+    EffectView afterimage;
+    afterimage.kind = EffectKind::DashAfterimage;
+    afterimage.phase = EffectPhase::Fading;
+    afterimage.worldPosition =
+        cleanState.camera.worldTopLeft + QPointF(520.0, 350.0);
+    afterimage.actorPose = cleanState.player.pose;
+    afterimage.opacity = 0.8;
+    afterimage.startedAtMs = cleanState.nowMs;
+    afterimage.endsAtMs = cleanState.nowMs + 500;
+
+    oldState.effects.push_back(afterimage);
+
+    const QImage oldImage = renderToImage(renderer, oldState);
+
+    QVERIFY2(
+        changedPixelCount(oldImage, cleanImage) > 20,
+        "Dash afterimage should be visible before reset"
+    );
+
+    // Reset must not preserve effects in a renderer-side cache.
+    renderer.reset();
+
+    const QImage restartedImage =
+        renderToImage(renderer, cleanState);
+
+    QVERIFY2(
+        restartedImage == cleanImage,
+        "Renderer retained a visual effect from the previous game"
+    );
+}
+
+void GameRendererTest::allCharactersCanPrepareAndDraw() {
+    AssetStore assets;
+    GameRenderer renderer(assets);
+    const LevelDefinition level = minimalLevel();
+    QString error;
+    for (const CharacterId id : {CharacterId::Moon, CharacterId::Sun,
+                                 CharacterId::Love}) {
+        QVERIFY2(renderer.prepare(id, level, &error), qPrintable(error));
+        GameState snapshot = sampleSnapshot(level);
+        snapshot.player.character = id;
+        const GameState before = snapshot;
+        const QImage image = renderToImage(renderer, snapshot);
+        GameState withoutPlayer = snapshot;
+        withoutPlayer.player.pose.worldPosition = QPointF(-1000.0, -1000.0);
+        QVERIFY2(changedPixelCount(image, renderToImage(renderer, withoutPlayer)) > 20,
+                 "Selected character sprite was not rendered");
+
+        GameState dead = snapshot;
+        dead.player.pose.action = ActorAction::Dead;
+        QVERIFY2(changedPixelCount(image, renderToImage(renderer, dead)) > 20,
+                 "Selected character death image was not rendered");
+
+        GameState withSkill = snapshot;
+        EffectView effect;
+        effect.kind = id == CharacterId::Moon ? EffectKind::MoonFireball
+                    : id == CharacterId::Sun ? EffectKind::SunShield
+                    : EffectKind::LovePurify;
+        effect.worldPosition = QPointF(1820.0, 1320.0);
+        effect.worldSize = QSizeF(120.0, 120.0);
+        effect.startedAtMs = snapshot.nowMs;
+        effect.endsAtMs = snapshot.nowMs + 500;
+        withSkill.effects.push_back(effect);
+        QVERIFY2(changedPixelCount(image, renderToImage(renderer, withSkill)) > 20,
+                 "Selected character skill effect was not rendered");
+
+        QCOMPARE(snapshot.player.character, before.player.character);
+        QCOMPARE(renderToImage(renderer, snapshot), image);
+    }
 }
 
 QTEST_MAIN(GameRendererTest)

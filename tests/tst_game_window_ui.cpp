@@ -5,6 +5,7 @@
 #include <QElapsedTimer>
 #include <QSignalSpy>
 #include <QtTest>
+#include <QImage>
 
 #include <optional>
 
@@ -166,6 +167,95 @@ private slots:
         QCOMPARE(GameWindowTestAccess::context(window, now + 3000).result.outcome, GameOutcome::None);
     }
 
+    void resultScreensRenderCorrectColors() {
+        const GameOutcome outcomes[] = {
+            GameOutcome::Defeat,
+            GameOutcome::Victory
+        };
+
+        for (const GameOutcome outcome : outcomes) {
+            GameWindow window(nullptr, LevelId::IcefieldMinimal);
+
+            QString error;
+            QVERIFY2(enterMainMenu(window, &error), qPrintable(error));
+
+            const qint64 now = nextRequestTime(window);
+            QVERIFY(now >= 0);
+
+            QVERIFY2(
+                window.requestScene(
+                    {SceneRequestKind::OpenCharacterSelect, {}},
+                    now,
+                    &error
+                ),
+                qPrintable(error)
+            );
+
+            QVERIFY2(
+                window.requestScene(
+                    {SceneRequestKind::StartGame, CharacterId::Moon},
+                    now,
+                    &error
+                ),
+                qPrintable(error)
+            );
+
+            auto& controller =
+                const_cast<SceneController&>(window.sceneController());
+
+            const GameResult result{outcome, now, now + 3000};
+
+            QVERIFY2(
+                controller.enterResult(result, now, &error),
+                qPrintable(error)
+            );
+
+            QCOMPARE(controller.scene(), SceneId::Result);
+            QCOMPARE(
+                GameWindowTestAccess::context(window, now).result.outcome,
+                outcome
+            );
+
+            window.repaint();
+
+            const QImage image = window.grab().toImage();
+            QVERIFY2(!image.isNull(), "Result screenshot is empty");
+
+            int titlePixels = 0;
+
+            for (int y = image.height() / 3;
+                y < image.height() * 3 / 5;
+                ++y) {
+                for (int x = image.width() / 8;
+                    x < image.width() * 7 / 8;
+                    ++x) {
+                    const QColor color = image.pixelColor(x, y);
+
+                    if (outcome == GameOutcome::Defeat) {
+                        if (color.red() > 210 &&
+                            color.green() < 160 &&
+                            color.blue() < 160) {
+                            ++titlePixels;
+                        }
+                    } else {
+                        if (color.red() > 210 &&
+                            color.green() > 170 &&
+                            color.blue() < 155) {
+                            ++titlePixels;
+                        }
+                    }
+                }
+            }
+
+            QVERIFY2(
+                titlePixels > 50,
+                outcome == GameOutcome::Victory
+                    ? "VICTORY title was not rendered"
+                    : "DEFEAT title was not rendered"
+            );
+        }
+    }
+
     void minimalSessionStartsAdvancesAndRestarts() {
         GameWindow window(nullptr, LevelId::IcefieldMinimal);
         QVERIFY(enterMainMenu(window));
@@ -291,7 +381,7 @@ private slots:
         }
     }
 
-    void characterConfirmMouseClickFailsAndCanRetry() {
+    void characterConfirmMouseClickStartsGame() {
         GameWindow window;
 
         QString error;
@@ -318,15 +408,7 @@ private slots:
 
         QCOMPARE(
             window.sceneController().scene(),
-            SceneId::CharacterSelect
-        );
-
-        // The failed request must not disable the confirm button.
-        QVERIFY(clickAndWait(window, confirmCenter));
-
-        QCOMPARE(
-            window.sceneController().scene(),
-            SceneId::CharacterSelect
+            SceneId::Playing
         );
     }
 
@@ -433,7 +515,7 @@ private slots:
     }
 
     void failedStartRequestKeepsCharacterSelectAndAllowsRetry() {
-        GameWindow window;
+        GameWindow window(nullptr, LevelId::IcefieldMinimal);
 
         QString error;
         QVERIFY2(
@@ -460,12 +542,13 @@ private slots:
 
         QVERIFY(waitForStep(window, openTime) >= openTime);
 
+        // 第一次：最小地图不允许 Sun，应该启动失败。
         QString firstError;
         const qint64 firstRequestTime = nextRequestTime(window);
         QVERIFY(firstRequestTime >= 0);
 
         QVERIFY(!window.requestScene(
-            {SceneRequestKind::StartGame, CharacterId::Moon},
+            {SceneRequestKind::StartGame, CharacterId::Sun},
             firstRequestTime,
             &firstError
         ));
@@ -473,28 +556,31 @@ private slots:
         QVERIFY(!firstError.isEmpty());
         QVERIFY(firstError.contains(QStringLiteral("--minimal")));
 
+        // 启动失败后，必须留在角色选择界面。
         QCOMPARE(
             window.sceneController().scene(),
             SceneId::CharacterSelect
         );
 
+        // 第二次：改选 Moon，应该能够成功进入游戏。
         const qint64 retryRequestTime = nextRequestTime(window);
         QVERIFY(retryRequestTime >= 0);
 
         QString retryError;
-        QVERIFY(!window.requestScene(
-            {SceneRequestKind::StartGame, CharacterId::Sun},
+        QVERIFY2(window.requestScene(
+            {SceneRequestKind::StartGame, CharacterId::Moon},
             retryRequestTime,
             &retryError
-        ));
+        ), qPrintable(retryError));
 
-        QVERIFY(!retryError.isEmpty());
+        QVERIFY(retryError.isEmpty());
 
         QCOMPARE(
             window.sceneController().scene(),
-            SceneId::CharacterSelect
+            SceneId::Playing
         );
     }
+
 
     void transformedCenterClickWorksAt1920x1080() {
         GameWindow window;

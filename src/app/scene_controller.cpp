@@ -34,7 +34,7 @@ bool SceneController::startGame(CharacterId character, qint64 nowMs, QString *er
         if (error) *error = QStringLiteral("A-04 integration requires an AssetStore.");
         return false;
     }
-    if (m_launchLevelId != LevelId::IcefieldMinimal || character != CharacterId::Moon) {
+    if (m_launchLevelId == LevelId::IcefieldMinimal && character != CharacterId::Moon) {
         if (error) *error = QStringLiteral("Only Moon with --minimal is currently available.");
         return false;
     }
