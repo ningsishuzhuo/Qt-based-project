@@ -156,6 +156,68 @@ QString obstacleImagePath(ObstacleKind kind) {
     return {};
 }
 
+
+// Maintain original aspect ratio for large character sprite canvases.
+QSizeF fittedSize(const QSize& source, qreal maxWidth, qreal maxHeight) {
+    if (source.width() <= 0 || source.height() <= 0) return {};
+    const qreal scale = std::min({qreal(1.0),
+                                   maxWidth / source.width(),
+                                   maxHeight / source.height()});
+    return QSizeF(source.width() * scale, source.height() * scale);
+}
+
+std::size_t characterIndex(CharacterId character) {
+    return static_cast<std::size_t>(character);
+}
+
+const GifClip* characterClipForAction(const CharacterVisualAssets& assets,
+                                       ActorAction action) {
+    switch (action) {
+    case ActorAction::Walk:
+    case ActorAction::Dash:
+        return assets.walk ? assets.walk : assets.idle;
+    case ActorAction::AttackWindup:
+    case ActorAction::Attack:
+    case ActorAction::Cast:
+    case ActorAction::Slam:
+        return assets.attack ? assets.attack : assets.idle;
+    default:
+        return assets.idle;
+    }
+}
+
+const QImage* characterFrame(const CharacterVisualAssets& assets,
+                              const ActorPose& pose, qint64 nowMs, bool dead) {
+    if (dead) return assets.death;
+    const GifClip* clip = characterClipForAction(assets, pose.action);
+    return clip ? &frameAt(*clip, nowMs, pose.actionStartedAtMs) : nullptr;
+}
+
+QSizeF effectSize(const EffectView& effect, const QSizeF& fallback) {
+    if (effect.worldSize.width() > 0 && effect.worldSize.height() > 0)
+        return effect.worldSize;
+    if (effect.radius > 0) return QSizeF(effect.radius * 2, effect.radius * 2);
+    return fallback;
+}
+
+bool isCharacterEffect(EffectKind kind) {
+    switch (kind) {
+    case EffectKind::DashAfterimage:
+    case EffectKind::SunSlash:
+    case EffectKind::SunCriticalHalo:
+    case EffectKind::SunShield:
+    case EffectKind::MoonFireball:
+    case EffectKind::MoonWave:
+    case EffectKind::MoonCage:
+    case EffectKind::LoveRecover:
+    case EffectKind::LovePurify:
+    case EffectKind::ArmorBreak:
+        return true;
+    default:
+        return false;
+    }
+}
+
 } // namespace
 
 GameRenderer::GameRenderer(AssetStore& assets) : m_assets(assets) {}
@@ -163,11 +225,11 @@ GameRenderer::GameRenderer(AssetStore& assets) : m_assets(assets) {}
 bool GameRenderer::prepare(CharacterId character,
                            const LevelDefinition& level,
                            QString* error) {
-    if (character != CharacterId::Moon ||
+    if ((character != CharacterId::Moon &&
+         character != CharacterId::Sun &&
+         character != CharacterId::Love) ||
         (level.id != LevelId::IcefieldMinimal && level.id != LevelId::Icefield)) {
-        if (error) {
-            *error = QStringLiteral("B-03 supports Moon / Icefield or IcefieldMinimal");
-        }
+        if (error) *error = QStringLiteral("Unsupported character or level");
         return false;
     }
     if (level.worldBounds.isEmpty() || level.playableBounds.isEmpty() ||
@@ -252,6 +314,35 @@ bool GameRenderer::prepare(CharacterId character,
         return true;
     };
 
+    // Moon assets are required by the pre-existing B-02 renderer/tests.
+    candidate.characters[characterIndex(CharacterId::Moon)] =
+        {candidate.moonIdle, candidate.moonWalk, nullptr, candidate.moonDeath};
+
+    // For minimal Moon fixtures, the other two characters remain optional.
+    // Starting Sun/Love must load all of that character's animation assets.
+    auto& sun = candidate.characters[characterIndex(CharacterId::Sun)];
+    const bool needsSun = character == CharacterId::Sun;
+    if (!gifForStage(QStringLiteral("character/太阳神/太阳神.gif"),
+                     sun.idle, needsSun) ||
+        !gifForStage(QStringLiteral("character/太阳神/太阳神行走.gif"),
+                     sun.walk, needsSun) ||
+        !gifForStage(QStringLiteral("character/太阳神/阿波罗挥砍.gif"),
+                     sun.attack, needsSun) ||
+        !imageForStage(QStringLiteral("character/太阳神/太阳神死亡.png"),
+                       sun.death, needsSun)) {
+        return false;
+    }
+    auto& love = candidate.characters[characterIndex(CharacterId::Love)];
+    const bool needsLove = character == CharacterId::Love;
+    if (!gifForStage(QStringLiteral("character/爱神/爱神.gif"),
+                     love.idle, needsLove) ||
+        !gifForStage(QStringLiteral("character/爱神/爱神行走.gif"),
+                     love.walk, needsLove) ||
+        !imageForStage(QStringLiteral("character/爱神/爱神死亡.png"),
+                       love.death, needsLove)) {
+        return false;
+    }
+
     candidate.entities.enemies[0] = {candidate.minerIdle, candidate.minerWalk,
                                     nullptr, nullptr, candidate.minerDeath, 96.0};
     candidate.entities.moonIdle = candidate.moonIdle;
@@ -307,11 +398,15 @@ bool GameRenderer::prepare(CharacterId character,
                        candidate.entities.moonCage, fullIcefield)) {
         return false;
     }
-    optionalGif(QStringLiteral("character/太阳神/阿波罗挥砍.gif"), candidate.entities.sunSlash);
+    candidate.entities.sunSlash = sun.attack;
     optionalImage(QStringLiteral("character/太阳神/太阳神能量护盾.png"), candidate.entities.sunShield);
     optionalImage(QStringLiteral("character/太阳神/太阳神暴击光环.png"), candidate.entities.sunHalo);
     optionalImage(QStringLiteral("character/爱神/爱神恢复法阵.png"), candidate.entities.loveRecover);
     optionalImage(QStringLiteral("character/爱神/爱神净化法阵.png"), candidate.entities.lovePurify);
+    // B-04 composite skill graphics (optional for legacy minimal asset fixtures).
+    optionalImage(QStringLiteral("character/月神/月神火球光环.png"), candidate.moonFireballAura);
+    optionalImage(QStringLiteral("character/爱神/十字架.png"), candidate.loveCross);
+    optionalImage(QStringLiteral("character/爱神/粒子.png"), candidate.loveParticle);
 
     if (!imageForStage(QStringLiteral("state/status bar/生命值.png"),
                        candidate.hud.healthIcon, fullIcefield, Transparency::Alpha) ||
@@ -734,7 +829,14 @@ void GameRenderer::drawWorldSorted(QPainter& painter,
             WorldEntityRenderer::enemyFootDepth(enemy, m_preparedAssets.entities)});
     }
     const ActorPose& pose = state.player.pose;
-    queue.push_back({Kind::Player, 0, pose.worldPosition.y() + 26.0});
+    const auto& playerAssets = m_preparedAssets.characters[characterIndex(state.player.character)];
+    const QImage* playerFrame = characterFrame(playerAssets, pose, state.nowMs,
+                                             pose.action == ActorAction::Dead ||
+                                             state.player.hp <= 0);
+    const qreal playerHeight = playerFrame
+        ? fittedSize(playerFrame->size(), 96.0, 96.0).height() : 96.0;
+    queue.push_back({Kind::Player, 0,
+                     pose.worldPosition.y() + playerHeight * 3.0 / 8.0});
     std::stable_sort(queue.begin(), queue.end(), [](const Item& a, const Item& b) {
         return a.depth < b.depth;
     });
@@ -760,49 +862,129 @@ void GameRenderer::drawWorldSorted(QPainter& painter,
         } else if (item.kind == Kind::Player) {
             const ActorPose& playerPose = state.player.pose;
             const bool dead = playerPose.action == ActorAction::Dead ||
-                            state.player.hp <= 0;
-            const bool walking = playerPose.action == ActorAction::Walk ||
-                                playerPose.action == ActorAction::Dash;
-
-            const QImage* image = nullptr;
-
-            if (dead) {
-                image = m_preparedAssets.moonDeath;
-            } else {
-                const GifClip* clip = walking ? m_preparedAssets.moonWalk
-                                            : m_preparedAssets.moonIdle;
-                if (clip) {
-                    image = &frameAt(*clip, state.nowMs,
-                                    playerPose.actionStartedAtMs);
-                }
-            }
-
+                              state.player.hp <= 0;
+            const auto& assets = m_preparedAssets.characters[
+                characterIndex(state.player.character)];
+            const QImage* image = characterFrame(assets, playerPose, state.nowMs, dead);
             if (image) {
-                drawAtWorldCenter(
-                    painter,
-                    *image,
-                    playerPose.worldPosition,
-                    QSizeF(96.0, 96.0),
-                    camera,
-                    !playerPose.faceRight
-                );
+                drawAtWorldCenter(painter, *image, playerPose.worldPosition,
+                                  fittedSize(image->size(), 96.0, 96.0),
+                                  camera, !playerPose.faceRight);
             }
-            drawMoonChargeCountdown(painter, state);
+            if (state.player.character == CharacterId::Moon)
+                drawMoonChargeCountdown(painter, state);
 
         } else if (item.kind == Kind::Enemy) {
             WorldEntityRenderer::drawEnemy(
                 painter, state, state.enemies[item.index], m_preparedAssets.entities);
         } else if (item.kind == Kind::Attack) {
-            WorldEntityRenderer::drawAttack(
-                painter, state, state.attacks[item.index], m_preparedAssets.entities);
+            const AttackView& attack = state.attacks[item.index];
+            if (attack.kind == AttackKind::LoveUltimateBullet &&
+                m_preparedAssets.entities.loveBullet) {
+                const QImage& image = *m_preparedAssets.entities.loveBullet;
+                drawAtWorldCenter(painter, image, attack.worldPosition,
+                                  fittedSize(image.size(), 54.0, 36.0),
+                                  camera, false, attack.angleDegrees);
+            } else {
+                WorldEntityRenderer::drawAttack(
+                    painter, state, attack, m_preparedAssets.entities);
+            }
         } else if (item.kind == Kind::Drop) {
             WorldEntityRenderer::drawDrop(
                 painter, state, state.drops[item.index], m_preparedAssets.entities);
         } else if (item.kind == Kind::Effect) {
-            WorldEntityRenderer::drawEffect(
-                painter, state, state.effects[item.index], m_preparedAssets.entities,
-                item.spikeIndex);
+            const EffectView& effect = state.effects[item.index];
+            if (isCharacterEffect(effect.kind)) {
+                drawCharacterEffect(painter, state, effect);
+            } else {
+                // Preserve original B-03 shockwaves and 86px boss ice spikes.
+                WorldEntityRenderer::drawEffect(
+                    painter, state, effect, m_preparedAssets.entities,
+                    item.spikeIndex);
+            }
         }
+    }
+}
+
+void GameRenderer::drawCharacterEffect(QPainter& painter,
+                                       const GameState& state,
+                                       const EffectView& effect) const {
+    if (effect.endsAtMs > 0 && state.nowMs >= effect.endsAtMs) return;
+    qreal opacity = std::clamp(effect.opacity, qreal(0.0), qreal(1.0));
+    if (effect.phase == EffectPhase::Telegraph) opacity *= 0.65;
+    if (effect.phase == EffectPhase::Fading &&
+        effect.endsAtMs > effect.startedAtMs) {
+        const qreal total = qreal(effect.endsAtMs - effect.startedAtMs);
+        const qreal remaining = qreal(effect.endsAtMs - state.nowMs);
+        opacity *= std::clamp(remaining / total, qreal(0), qreal(1));
+    }
+    if (opacity <= 0.001) return;
+
+    const QPointF& at = effect.worldPosition;
+    const auto drawImage = [&](const QImage* image, const QSizeF& size,
+                               qreal alpha = 1.0) {
+        if (image) drawAtWorldCenter(painter, *image, at, size,
+                                     state.camera, false,
+                                     effect.angleDegrees, opacity * alpha);
+    };
+    const auto drawClip = [&](const GifClip* clip, const QSizeF& size) {
+        if (!clip || clip->frames.empty()) return;
+        drawAtWorldCenter(painter,
+                          frameAt(*clip, state.nowMs, effect.startedAtMs),
+                          at, size, state.camera, false,
+                          effect.angleDegrees, opacity);
+    };
+    const auto& resources = m_preparedAssets.entities;
+    switch (effect.kind) {
+    case EffectKind::DashAfterimage: {
+        const ActorPose pose = effect.actorPose.value_or(state.player.pose);
+        const auto& assets = m_preparedAssets.characters[
+            characterIndex(state.player.character)];
+        const QImage* image = characterFrame(assets, pose, state.nowMs,
+                                             pose.action == ActorAction::Dead);
+        if (image) {
+            drawAtWorldCenter(painter, *image, at,
+                              fittedSize(image->size(), 96.0, 96.0),
+                              state.camera, !pose.faceRight,
+                              effect.angleDegrees, opacity);
+        }
+        break;
+    }
+    case EffectKind::SunSlash:
+        drawClip(resources.sunSlash, effectSize(effect, QSizeF(112.0, 112.0)));
+        break;
+    case EffectKind::SunCriticalHalo:
+        drawImage(resources.sunHalo, effectSize(effect, QSizeF(128.0, 128.0)));
+        break;
+    case EffectKind::SunShield:
+        drawImage(resources.sunShield, effectSize(effect, QSizeF(112.0, 112.0)));
+        break;
+    case EffectKind::MoonFireball: {
+        const QSizeF size = effectSize(effect, QSizeF(64.0, 64.0));
+        drawImage(m_preparedAssets.moonFireballAura,
+                  QSizeF(size.width() * 1.45, size.height() * 1.45), 0.8);
+        drawImage(resources.moonFireball, size);
+        break;
+    }
+    case EffectKind::MoonWave:
+        drawImage(resources.moonWave, effectSize(effect, QSizeF(112.0, 72.0)));
+        break;
+    case EffectKind::MoonCage:
+        drawImage(resources.moonCage, effectSize(effect, QSizeF(144.0, 144.0)));
+        break;
+    case EffectKind::LoveRecover:
+        drawImage(resources.loveRecover, effectSize(effect, QSizeF(128.0, 128.0)));
+        drawImage(m_preparedAssets.loveParticle, QSizeF(28.0, 28.0));
+        break;
+    case EffectKind::LovePurify:
+        drawImage(resources.lovePurify, effectSize(effect, QSizeF(128.0, 128.0)));
+        drawImage(m_preparedAssets.loveCross, effectSize(effect, QSizeF(52.0, 52.0)));
+        break;
+    case EffectKind::ArmorBreak:
+        drawClip(resources.eliteBreak, effectSize(effect, QSizeF(112.0, 112.0)));
+        break;
+    default:
+        break;
     }
 }
 

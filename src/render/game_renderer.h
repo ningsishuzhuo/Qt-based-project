@@ -7,6 +7,8 @@
 #include <QRectF>
 #include <QString>
 
+#include <array>
+
 #include <map>
 
 class QImage;
@@ -17,6 +19,16 @@ namespace QtPort {
 class AssetStore;
 struct GifClip;
 struct GameState;
+struct ActorPose;
+struct EffectView;
+
+// Per-character animation references, borrowed from AssetStore.
+struct CharacterVisualAssets {
+    const GifClip* idle = nullptr;
+    const GifClip* walk = nullptr;
+    const GifClip* attack = nullptr;
+    const QImage* death = nullptr;
+};
 
 // Presentation entry point. SceneController owns this object per game;
 // the referenced AssetStore is shared across games and must outlive it.
@@ -41,6 +53,11 @@ public:
 
 private:
     struct PreparedAssets {
+        // B-04 playable characters: Moon, Sun, Love.
+        std::array<CharacterVisualAssets, 3> characters{};
+        const QImage* moonFireballAura = nullptr;
+        const QImage* loveCross = nullptr;
+        const QImage* loveParticle = nullptr;
         const GifClip* moonIdle = nullptr;
         const GifClip* moonWalk = nullptr;
         const QImage* moonDeath = nullptr;
@@ -62,6 +79,8 @@ private:
     void drawEffects(QPainter& painter, const GameState& state) const;
     void drawWorldSorted(QPainter& painter, const GameState& state) const;
     void drawHud(QPainter& painter, const GameState& state) const;
+    void drawCharacterEffect(QPainter& painter, const GameState& state,
+                             const EffectView& effect) const;
 
     AssetStore& m_assets; // borrowed; never cleared or destroyed here
     PreparedAssets m_preparedAssets;

@@ -6,6 +6,7 @@
 #include <QCloseEvent>
 #include <QEvent>
 #include <QFocusEvent>
+#include <QFont>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -131,6 +132,26 @@ void GameWindow::paintEvent(QPaintEvent *) {
         m_sceneController.renderer()->draw(
             painter, *m_sceneController.gameState(),
             m_input.isDown(Qt::Key_Tab));
+    } else if (context.scene == SceneId::Result) {
+        // Render the final game state behind the outcome overlay.
+        if (m_sceneController.renderer() && m_sceneController.gameState()) {
+            m_sceneController.renderer()->draw(
+                painter, *m_sceneController.gameState(), false);
+        }
+        painter.save();
+        painter.fillRect(QRectF(0.0, 0.0, kLogicalWidth, kLogicalHeight),
+                         QColor(0, 0, 0, 190));
+        const bool victory = context.result.outcome == GameOutcome::Victory;
+        QFont resultFont = painter.font();
+        resultFont.setPixelSize(72);
+        resultFont.setBold(true);
+        painter.setFont(resultFont);
+        painter.setPen(victory ? QColor(255, 220, 100) : QColor(255, 100, 100));
+        painter.drawText(QRectF(0.0, 190.0, kLogicalWidth, 150.0),
+                         Qt::AlignCenter,
+                         victory ? QStringLiteral("VICTORY")
+                                 : QStringLiteral("DEFEAT"));
+        painter.restore();
     } else {
         m_ui.draw(painter, context);
     }
