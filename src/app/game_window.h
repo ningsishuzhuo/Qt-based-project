@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/scene_controller.h"
+#include "audio/audio_service.h"
 #include "audio/audio_types.h"
 #include "platform/input_state.h"
 #include "platform/viewport_transform.h"
@@ -18,17 +19,24 @@ class GameWindow final : public QWidget {
     Q_OBJECT
 
   public:
-    explicit GameWindow(QWidget *parent = nullptr, LevelId launchLevel = LevelId::Icefield);
+    explicit GameWindow(
+        QWidget *parent = nullptr,
+        LevelId launchLevel = LevelId::Icefield);
 
     const InputState &inputState() const { return m_input; }
     const SceneController &sceneController() const { return m_sceneController; }
     const ViewportTransform &viewportTransform() const { return m_viewport; }
-    bool hasLogo() const { return !m_logo.isNull(); }
-    bool requestScene(const SceneRequest &request, qint64 nowMs, QString *error = nullptr);
+    bool hasLogo() const { return !m_logoFrames[0].isNull(); }
+
+    bool requestScene(
+        const SceneRequest &request,
+        qint64 nowMs,
+        QString *error = nullptr);
 
   signals:
     // One simulation step per signal, with a monotonic timestamp in ms.
     void simulationStep(qint64 nowMs);
+
     // Delivered once per unchanged logical step. Consumers must not take the frame again.
     void simulationInput(QtPort::InputFrame input, qint64 nowMs);
 
@@ -46,10 +54,14 @@ class GameWindow final : public QWidget {
 
   private:
     friend struct GameWindowTestAccess;
+
     void advanceSimulation(qint64 nowMs);
     LogicalPoint logicalPoint(const QPointF &windowPosition) const;
     UiContext makeUiContext(qint64 nowMs) const;
+
     void synchronizeUiScene(SceneId previousScene, qint64 nowMs);
+    void synchronizeMusic();
+
     void adjustVolume(VolumeChannel channel, int delta);
 
     InputState m_input;
@@ -57,14 +69,22 @@ class GameWindow final : public QWidget {
 
     // AssetStore must outlive UiController because MenuPainter references it.
     AssetStore m_assets;
+
+    // AudioService owns music playback and volume settings.
+    AudioService m_audio;
+    MusicTrack m_musicTrack = MusicTrack::None;
+
     SceneController m_sceneController;
-    VolumeSettings m_volumes;
     UiController m_ui;
 
-    QImage m_logo;
+    QImage m_logoFrames[3];
+    int m_logoFrameIndex = 0;
+
     QElapsedTimer m_elapsed;
     QTimer m_timer;
+
     qint64 m_nextStepMs = 30;
+
     QString m_lastError;
     QString m_uiLoadError;
 };

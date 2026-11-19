@@ -1,5 +1,7 @@
+
 #include "game_window.h"
 
+#include "game/game_state.h"
 #include "platform/resource_paths.h"
 #include "render/game_renderer.h"
 
@@ -20,6 +22,8 @@ namespace {
 constexpr qreal kLogicalWidth = 800.0;
 constexpr qreal kLogicalHeight = 600.0;
 
+constexpr qint64 kGameOverFadeInMs = 700;
+
 } // namespace
 
 GameWindow::GameWindow(QWidget *parent, LevelId launchLevel)
@@ -28,10 +32,17 @@ GameWindow::GameWindow(QWidget *parent, LevelId launchLevel)
       m_ui(m_assets, [this](VolumeChannel channel, int delta) {
           adjustVolume(channel, delta);
       }),
-      m_logo(ResourcePaths::file(QStringLiteral("logo/logo1.png"))) {
+      m_logoFrames{
+          QImage(ResourcePaths::file(QStringLiteral("logo/logo1.png"))),
+          QImage(ResourcePaths::file(QStringLiteral("logo/logo2.png"))),
+          QImage(ResourcePaths::file(QStringLiteral("logo/logo3.png")))
+      } {
 
     setWindowTitle(QStringLiteral("Final Project — Qt"));
-    resize(static_cast<int>(kLogicalWidth), static_cast<int>(kLogicalHeight));
+    resize(
+        static_cast<int>(kLogicalWidth),
+        static_cast<int>(kLogicalHeight));
+
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
 
@@ -49,6 +60,9 @@ GameWindow::GameWindow(QWidget *parent, LevelId launchLevel)
         m_sceneController.scene(),
         m_sceneController.sceneEnteredAtMs());
 
+    // Logo has no music. Music starts when the scene changes.
+    synchronizeMusic();
+
     m_timer.setTimerType(Qt::PreciseTimer);
     m_timer.setInterval(30);
 
@@ -57,6 +71,7 @@ GameWindow::GameWindow(QWidget *parent, LevelId launchLevel)
 
         // Catch up briefly without allowing a stalled event loop to freeze the UI.
         int steps = 0;
+
         while (m_nextStepMs <= nowMs && steps < 3) {
             advanceSimulation(m_nextStepMs);
             m_nextStepMs += 30;
@@ -78,23 +93,29 @@ bool GameWindow::event(QEvent *event) {
     // original game's hold-to-view minimap key before keyPressEvent sees it.
     if (event->type() == QEvent::KeyPress ||
         event->type() == QEvent::KeyRelease) {
+
         auto *key = static_cast<QKeyEvent *>(event);
+
         if (key->key() == Qt::Key_Tab) {
             if (!key->isAutoRepeat()) {
-                if (event->type() == QEvent::KeyPress)
+                if (event->type() == QEvent::KeyPress) {
                     m_input.keyPressed(key->key());
-                else
+                } else {
                     m_input.keyReleased(key->key());
+                }
             }
+
             event->accept();
             return true;
         }
     }
+
     return QWidget::event(event);
 }
 
 void GameWindow::paintEvent(QPaintEvent *) {
     QPainter painter(this);
+
     painter.fillRect(rect(), QColor(32, 36, 48));
 
     if (m_viewport.scale() <= 0.0) {
@@ -107,8 +128,28 @@ void GameWindow::paintEvent(QPaintEvent *) {
     const UiContext context = makeUiContext(m_elapsed.elapsed());
 
     if (context.scene == SceneId::Logo) {
-        if (!m_logo.isNull()) {
-            const QSize imageSize = m_logo.size().scaled(
+        const qint64 logoElapsedMs = std::max<qint64>(
+            0,
+            context.nowMs - context.sceneEnteredAtMs);
+
+        // Original sequence: 0 -> 1 -> 2 -> 1 -> 0.
+        // Original durations: 100, 50, 1500, 50, 100 ms.
+        if (logoElapsedMs < 100) {
+            m_logoFrameIndex = 0;
+        } else if (logoElapsedMs < 150) {
+            m_logoFrameIndex = 1;
+        } else if (logoElapsedMs < 1650) {
+            m_logoFrameIndex = 2;
+        } else if (logoElapsedMs < 1700) {
+            m_logoFrameIndex = 1;
+        } else {
+            m_logoFrameIndex = 0;
+        }
+
+        const QImage &logo = m_logoFrames[m_logoFrameIndex];
+
+        if (!logo.isNull()) {
+            const QSize imageSize = logo.size().scaled(
                 static_cast<int>(kLogicalWidth * 3.0 / 4.0),
                 static_cast<int>(kLogicalHeight / 2.0),
                 Qt::KeepAspectRatio);
@@ -119,7 +160,7 @@ void GameWindow::paintEvent(QPaintEvent *) {
                     (static_cast<int>(kLogicalHeight) - imageSize.height()) / 2),
                 imageSize);
 
-            painter.drawImage(destination, m_logo);
+            painter.drawImage(destination, logo);
         } else {
             painter.setPen(Qt::white);
             painter.drawText(
@@ -127,30 +168,88 @@ void GameWindow::paintEvent(QPaintEvent *) {
                 Qt::AlignCenter,
                 QStringLiteral("Final Project"));
         }
-    } else if (context.scene == SceneId::Playing && m_sceneController.renderer() && m_sceneController.gameState()) {
+    } else if (
+        context.scene == SceneId::Playing &&
+        m_sceneController.renderer() &&
+        m_sceneController.gameState()) {
+
         // Original minimap: hold Tab to display, release to close.
         m_sceneController.renderer()->draw(
-            painter, *m_sceneController.gameState(),
+            painter,
+            *m_sceneController.gameState(),
             m_input.isDown(Qt::Key_Tab));
     } else if (context.scene == SceneId::Result) {
         // Render the final game state behind the outcome overlay.
-        if (m_sceneController.renderer() && m_sceneController.gameState()) {
+        if (m_sceneController.renderer() &&
+            m_sceneController.gameState()) {
+
             m_sceneController.renderer()->draw(
-                painter, *m_sceneController.gameState(), false);
+                painter,
+                *m_sceneController.gameState(),
+                false);
         }
+
         painter.save();
-        painter.fillRect(QRectF(0.0, 0.0, kLogicalWidth, kLogicalHeight),
-                         QColor(0, 0, 0, 190));
-        const bool victory = context.result.outcome == GameOutcome::Victory;
+
+        painter.fillRect(
+            QRectF(0.0, 0.0, kLogicalWidth, kLogicalHeight),
+            QColor(0, 0, 0, 190));
+
+        const bool victory =
+            context.result.outcome == GameOutcome::Victory;
+
+        // Fade the result title in over the original 700 ms duration.
+        const qint64 resultStartedAtMs =
+            context.result.finishedAtMs.value_or(
+                context.sceneEnteredAtMs);
+
+        const qint64 fadeElapsedMs = std::max<qint64>(
+            0,
+            context.nowMs - resultStartedAtMs);
+
+        const int titleAlpha = static_cast<int>(
+            std::clamp<qreal>(
+                fadeElapsedMs * 255.0 / kGameOverFadeInMs,
+                0.0,
+                255.0));
+
         QFont resultFont = painter.font();
         resultFont.setPixelSize(72);
         resultFont.setBold(true);
+
+        QColor titleColor = victory
+            ? QColor(255, 220, 100)
+            : QColor(255, 100, 100);
+
+        titleColor.setAlpha(titleAlpha);
+
         painter.setFont(resultFont);
-        painter.setPen(victory ? QColor(255, 220, 100) : QColor(255, 100, 100));
-        painter.drawText(QRectF(0.0, 190.0, kLogicalWidth, 150.0),
-                         Qt::AlignCenter,
-                         victory ? QStringLiteral("VICTORY")
-                                 : QStringLiteral("DEFEAT"));
+        painter.setPen(titleColor);
+
+        painter.drawText(
+            QRectF(0.0, 190.0, kLogicalWidth, 150.0),
+            Qt::AlignCenter,
+            victory
+                ? QStringLiteral("VICTORY")
+                : QStringLiteral("DEFEAT"));
+
+        // Show the return prompt only after GameSession's allowed time.
+        if (context.result.returnAllowedAtMs &&
+            context.nowMs >= *context.result.returnAllowedAtMs) {
+
+            QFont promptFont = painter.font();
+            promptFont.setPixelSize(24);
+            promptFont.setBold(false);
+
+            painter.setFont(promptFont);
+            painter.setPen(QColor(255, 255, 255));
+
+            painter.drawText(
+                QRectF(0.0, 380.0, kLogicalWidth, 60.0),
+                Qt::AlignCenter,
+                QStringLiteral("按任意键返回"));
+        }
+
         painter.restore();
     } else {
         m_ui.draw(painter, context);
@@ -161,18 +260,29 @@ void GameWindow::paintEvent(QPaintEvent *) {
         context.scene != SceneId::Logo) {
 
         painter.save();
+
         painter.setPen(QColor(255, 100, 100));
+
         painter.drawText(
             QRectF(20.0, 550.0, 760.0, 35.0),
             Qt::AlignCenter,
             m_uiLoadError);
+
         painter.restore();
     }
 
-    if (!m_lastError.isEmpty() && m_uiLoadError.isEmpty() && context.scene != SceneId::Logo) {
+    if (!m_lastError.isEmpty() &&
+        m_uiLoadError.isEmpty() &&
+        context.scene != SceneId::Logo) {
+
         painter.setPen(Qt::red);
-        painter.drawText(QRectF(20, 550, 760, 35), Qt::AlignCenter, m_lastError);
+
+        painter.drawText(
+            QRectF(20, 550, 760, 35),
+            Qt::AlignCenter,
+            m_lastError);
     }
+
     painter.restore();
 }
 
@@ -198,12 +308,18 @@ void GameWindow::mouseMoveEvent(QMouseEvent *event) {
 }
 
 void GameWindow::mousePressEvent(QMouseEvent *event) {
-    m_input.mousePressed(event->button(), logicalPoint(event->position()));
+    m_input.mousePressed(
+        event->button(),
+        logicalPoint(event->position()));
+
     event->accept();
 }
 
 void GameWindow::mouseReleaseEvent(QMouseEvent *event) {
-    m_input.mouseReleased(event->button(), logicalPoint(event->position()));
+    m_input.mouseReleased(
+        event->button(),
+        logicalPoint(event->position()));
+
     event->accept();
 }
 
@@ -220,6 +336,10 @@ void GameWindow::resizeEvent(QResizeEvent *event) {
 void GameWindow::closeEvent(QCloseEvent *event) {
     m_timer.stop();
     m_input.releaseAll();
+
+    m_audio.stop();
+    m_musicTrack = MusicTrack::None;
+
     event->accept();
 }
 
@@ -229,11 +349,13 @@ bool GameWindow::requestScene(
     QString *error) {
 
     const SceneId before = m_sceneController.scene();
+
     QString requestError;
 
     if (!m_sceneController.request(request, nowMs, &requestError)) {
         if (before == SceneId::CharacterSelect &&
             request.kind == SceneRequestKind::StartGame) {
+
             m_lastError.clear();
             m_ui.setRequestError(requestError);
         } else {
@@ -249,6 +371,7 @@ bool GameWindow::requestScene(
     }
 
     m_lastError.clear();
+
     if (error) {
         error->clear();
     }
@@ -257,6 +380,8 @@ bool GameWindow::requestScene(
 
     if (after != before) {
         synchronizeUiScene(before, nowMs);
+        synchronizeMusic();
+
         m_input.releaseAll();
     }
 
@@ -273,6 +398,7 @@ void GameWindow::advanceSimulation(qint64 nowMs) {
     QString error;
 
     const SceneId before = m_sceneController.scene();
+
     const InputFrame frame = m_input.takeFrame();
 
     const bool succeeded =
@@ -303,11 +429,16 @@ void GameWindow::advanceSimulation(qint64 nowMs) {
         }
     }
 
+    // Synchronize after every simulation step so that a transition from
+    // NormalFight to BossFight changes the music without changing scenes.
+    synchronizeMusic();
+
     // Do not deliver an input frame if this logical step changed scenes
     // or requested application exit.
     if (succeeded &&
         m_sceneController.scene() == before &&
         !m_sceneController.quitRequested()) {
+
         emit simulationInput(frame, nowMs);
     }
 
@@ -331,7 +462,9 @@ UiContext GameWindow::makeUiContext(qint64 nowMs) const {
     context.sceneEnteredAtMs = m_sceneController.sceneEnteredAtMs();
     context.nowMs = nowMs;
     context.result = m_sceneController.result();
-    context.volumes = m_volumes;
+
+    // AudioService is the single source of truth for volume settings.
+    context.volumes = m_audio.volumes();
 
     return context;
 }
@@ -347,15 +480,72 @@ void GameWindow::synchronizeUiScene(
         m_sceneController.sceneEnteredAtMs());
 }
 
+void GameWindow::synchronizeMusic() {
+    MusicTrack desiredTrack = MusicTrack::None;
+
+    switch (m_sceneController.scene()) {
+    case SceneId::MainMenu:
+    case SceneId::Settings:
+        desiredTrack = MusicTrack::MainMenu;
+        break;
+
+    case SceneId::CharacterSelect:
+        desiredTrack = MusicTrack::CharacterSelect;
+        break;
+
+    case SceneId::Playing: {
+        const GameState *state = m_sceneController.gameState();
+
+        if (state) {
+            switch (state->phase) {
+            case BattlePhase::NormalFight:
+                desiredTrack = MusicTrack::NormalBattle;
+                break;
+
+            case BattlePhase::BossFight:
+                desiredTrack = MusicTrack::BossBattle;
+                break;
+
+            case BattlePhase::Ready:
+                desiredTrack = MusicTrack::None;
+                break;
+            }
+        }
+
+        break;
+    }
+
+    case SceneId::Logo:
+    case SceneId::Result:
+        desiredTrack = MusicTrack::None;
+        break;
+    }
+
+    // Avoid restarting the same track on every simulation step.
+    if (desiredTrack == m_musicTrack) {
+        return;
+    }
+
+    m_musicTrack = desiredTrack;
+
+    if (desiredTrack == MusicTrack::None) {
+        m_audio.stop();
+        return;
+    }
+
+    QString error;
+
+    if (!m_audio.play(desiredTrack, &error)) {
+        qWarning().noquote()
+            << QStringLiteral("Unable to play music: %1").arg(error);
+    }
+}
+
 void GameWindow::adjustVolume(
     VolumeChannel channel,
     int delta) {
 
-    int *value = channel == VolumeChannel::Background
-        ? &m_volumes.background
-        : &m_volumes.battle;
-
-    *value = std::clamp(*value + delta, 0, 10);
+    m_audio.adjustVolume(channel, delta);
 }
 
 } // namespace QtPort
