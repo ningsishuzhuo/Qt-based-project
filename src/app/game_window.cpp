@@ -6,9 +6,12 @@
 #include "render/game_renderer.h"
 
 #include <QCloseEvent>
+#include <QDebug>
 #include <QEvent>
+#include <QFileInfo>
 #include <QFocusEvent>
 #include <QFont>
+#include <QImageReader>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -31,12 +34,7 @@ GameWindow::GameWindow(QWidget *parent, LevelId launchLevel)
       m_sceneController(launchLevel, &m_assets),
       m_ui(m_assets, [this](VolumeChannel channel, int delta) {
           adjustVolume(channel, delta);
-      }),
-      m_logoFrames{
-          QImage(ResourcePaths::file(QStringLiteral("logo/logo1.png"))),
-          QImage(ResourcePaths::file(QStringLiteral("logo/logo2.png"))),
-          QImage(ResourcePaths::file(QStringLiteral("logo/logo3.png")))
-      } {
+      }) {
 
     setWindowTitle(QStringLiteral("Final Project — Qt"));
     resize(
@@ -51,6 +49,27 @@ GameWindow::GameWindow(QWidget *parent, LevelId launchLevel)
     // AssetStore must be alive before UiController loads its resources.
     if (!m_ui.load(&m_uiLoadError)) {
         m_lastError = m_uiLoadError;
+    }
+
+    // Load logo frames once and report the exact resource path and reason
+    // if an image cannot be loaded.
+    const QString logoPaths[] = {
+        ResourcePaths::file(QStringLiteral("logo/logo1.png")),
+        ResourcePaths::file(QStringLiteral("logo/logo2.png")),
+        ResourcePaths::file(QStringLiteral("logo/logo3.png"))
+    };
+
+    for (int i = 0; i < 3; ++i) {
+        QImageReader reader(logoPaths[i]);
+        m_logoFrames[i] = reader.read();
+
+        if (m_logoFrames[i].isNull()) {
+            qWarning().noquote()
+                << QStringLiteral("Unable to load logo image: %1; reason: %2")
+                       .arg(
+                           QFileInfo(logoPaths[i]).absoluteFilePath(),
+                           reader.errorString());
+        }
     }
 
     m_elapsed.start();
@@ -516,8 +535,13 @@ void GameWindow::synchronizeMusic() {
     }
 
     case SceneId::Logo:
-    case SceneId::Result:
         desiredTrack = MusicTrack::None;
+        break;
+
+    case SceneId::Result:
+        // Keep the track that was playing when the battle ended.
+        // The menu track will be selected when returning to MainMenu.
+        desiredTrack = m_musicTrack;
         break;
     }
 
