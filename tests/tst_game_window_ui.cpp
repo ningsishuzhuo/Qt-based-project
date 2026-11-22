@@ -7,6 +7,7 @@
 #include <QtTest>
 #include <QImage>
 
+#include <algorithm>
 #include <optional>
 
 using namespace QtPort;
@@ -111,6 +112,107 @@ private:
     }
 
 private slots:
+    void fullIcefieldStartsAndRestartsForEachCharacter() {
+        AssetStore assets;
+        for (const auto character : {CharacterId::Moon, CharacterId::Sun, CharacterId::Love}) {
+            SceneController controller(LevelId::Icefield, &assets);
+            QString error;
+            QVERIFY(controller.step({}, 1800, &error));
+            QVERIFY(controller.request({SceneRequestKind::OpenCharacterSelect, {}}, 1800, &error));
+            QVERIFY2(controller.request({SceneRequestKind::StartGame, character}, 1800, &error),
+                     qPrintable(error));
+            QVERIFY(controller.step({}, 1830, &error));
+            QVERIFY(controller.gameState());
+            QCOMPARE(controller.gameState()->player.character, character);
+            QCOMPARE(controller.gameState()->levelId, LevelId::Icefield);
+            QCOMPARE(controller.gameState()->phase, BattlePhase::NormalFight);
+            const auto alive = [](const GameState &state) {
+                return std::count_if(state.enemies.begin(), state.enemies.end(),
+                                     [](const auto &enemy) { return enemy.alive; });
+            };
+            QCOMPARE(alive(*controller.gameState()), 6);
+            const GameResult result{GameOutcome::Defeat, 1830, 4830};
+            QVERIFY(controller.enterResult(result, 1830, &error));
+            QVERIFY(!controller.request({SceneRequestKind::Restart, {}}, 4829, &error));
+            QCOMPARE(controller.scene(), SceneId::Result);
+            QVERIFY2(controller.request({SceneRequestKind::Restart, {}}, 4830, &error), qPrintable(error));
+            QCOMPARE(controller.scene(), SceneId::Playing);
+            QCOMPARE(controller.result().outcome, GameOutcome::None);
+            QVERIFY(controller.gameState());
+            QCOMPARE(alive(*controller.gameState()), 6);
+            QCOMPARE(controller.gameState()->player.character, character);
+        }
+    }
+
+    void fullIcefieldDefeatReturnsToMenu() {
+        AssetStore assets;
+        SceneController controller(LevelId::Icefield, &assets);
+        QString error;
+        QVERIFY(controller.step({}, 1800, &error));
+        QVERIFY(controller.request({SceneRequestKind::OpenCharacterSelect, {}}, 1800, &error));
+        QVERIFY2(controller.request({SceneRequestKind::StartGame, CharacterId::Moon}, 1800, &error),
+                 qPrintable(error));
+        qint64 now = 1830;
+        for (; now <= 181800 && controller.scene() == SceneId::Playing; now += 30) {
+            QVERIFY2(controller.step({}, now, &error), qPrintable(error));
+        }
+        QCOMPARE(controller.scene(), SceneId::Result);
+        const auto result = controller.result();
+        QCOMPARE(result.outcome, GameOutcome::Defeat);
+        QVERIFY(result.returnAllowedAtMs.has_value());
+        QVERIFY(!controller.request({SceneRequestKind::BackToMenu, {}}, *result.returnAllowedAtMs - 1, &error));
+        QVERIFY(controller.request({SceneRequestKind::BackToMenu, {}}, *result.returnAllowedAtMs, &error));
+        QCOMPARE(controller.scene(), SceneId::MainMenu);
+        QVERIFY(!controller.gameState());
+    }
+
+    void fullIcefieldBossVictoryReturnsToMenu() {
+        AssetStore assets;
+        SceneController controller(LevelId::Icefield, &assets);
+        QString error;
+        QVERIFY(controller.step({}, 1800, &error));
+        QVERIFY(controller.request({SceneRequestKind::OpenCharacterSelect, {}}, 1800, &error));
+        QVERIFY2(controller.request({SceneRequestKind::StartGame, CharacterId::Moon}, 1800, &error),
+                 qPrintable(error));
+        QVERIFY(controller.step({}, 1830, &error));
+
+        // Inject casualties only; normal updates still drive the wave and outcome transitions.
+        auto *state = const_cast<GameState *>(controller.gameState());
+        int survivors = 0;
+        for (auto &enemy : state->enemies) {
+            if (enemy.alive && ++survivors > 4) {
+                enemy.alive = false;
+                enemy.hp = 0;
+            }
+        }
+        QVERIFY2(controller.step({}, 1860, &error), qPrintable(error));
+        QCOMPARE(controller.gameState()->phase, BattlePhase::BossFight);
+        QCOMPARE(controller.gameState()->enemies.size(), size_t(51));
+
+        state = const_cast<GameState *>(controller.gameState());
+        for (auto &enemy : state->enemies) {
+            if (enemy.tier == EnemyTier::Boss) {
+                enemy.alive = false;
+                enemy.hp = 0;
+            }
+        }
+        QVERIFY2(controller.step({}, 1890, &error), qPrintable(error));
+        QCOMPARE(controller.scene(), SceneId::Playing);
+
+        state = const_cast<GameState *>(controller.gameState());
+        for (auto &enemy : state->enemies) {
+            enemy.alive = false;
+            enemy.hp = 0;
+        }
+        QVERIFY2(controller.step({}, 1920, &error), qPrintable(error));
+        QCOMPARE(controller.scene(), SceneId::Result);
+        QCOMPARE(controller.result().outcome, GameOutcome::Victory);
+        QVERIFY(!controller.request({SceneRequestKind::BackToMenu, {}}, 4919, &error));
+        QVERIFY(controller.request({SceneRequestKind::BackToMenu, {}}, 4920, &error));
+        QCOMPARE(controller.scene(), SceneId::MainMenu);
+        QVERIFY(!controller.gameState());
+    }
+
     void minimalCombatThroughSceneController() {
         AssetStore assets;
         SceneController controller(LevelId::IcefieldMinimal, &assets);
@@ -216,6 +318,8 @@ private slots:
                 outcome
             );
 
+            // C-03 fades the title in over the first 700 ms.
+            QVERIFY(waitForStep(window, now + 700) >= 0);
             window.repaint();
 
             const QImage image = window.grab().toImage();
@@ -403,7 +507,6 @@ private slots:
         const QPointF confirmCenter =
             MenuPainter::characterActionRect(2).center();
 
-        // A-04 is not integrated yet, so StartGame is expected to fail.
         QVERIFY(clickAndWait(window, confirmCenter));
 
         QCOMPARE(
