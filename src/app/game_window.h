@@ -87,6 +87,7 @@ class GameWindow final : public QWidget {
 
     QString m_lastError;
     QString m_uiLoadError;
+    QString m_resultFontFamily;
 };
 
 } // namespace QtPort

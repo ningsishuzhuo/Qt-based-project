@@ -265,13 +265,13 @@ bool GameRenderer::prepare(CharacterId character,
     if (!requireGif(QStringLiteral("character/月神/月神.gif"), candidate.moonIdle) ||
         !requireGif(QStringLiteral("character/月神/月神行走.gif"), candidate.moonWalk) ||
         !requireImage(QStringLiteral("character/月神/月神死亡.png"),
-                      Transparency::BlackKey, candidate.moonDeath) ||
+                      Transparency::Alpha, candidate.moonDeath) ||
         !requireGif(QStringLiteral("character/冰原/矿工/精英矿工待机.gif"),
                     candidate.minerIdle) ||
         !requireGif(QStringLiteral("character/冰原/矿工/精英矿工行走.gif"),
                     candidate.minerWalk) ||
         !requireImage(QStringLiteral("character/冰原/矿工/精英矿工死亡.png"),
-                      Transparency::BlackKey, candidate.minerDeath) ||
+                      Transparency::Alpha, candidate.minerDeath) ||
         !requireImage(QStringLiteral("character/爱神/粒子.png"),
                       Transparency::BlackKey, candidate.playerBullet) ||
         !requireImage(QStringLiteral("character/冰原/矿工/矩形子弹_蓝.png"),
@@ -291,8 +291,9 @@ bool GameRenderer::prepare(CharacterId character,
     const bool fullIcefield = level.id == LevelId::Icefield;
     const bool needsElite = fullIcefield && level.wave.eliteEnemyCount > 0;
     const bool needsBoss = fullIcefield && level.wave.bossEnabled;
-    auto optionalImage = [&](const QString& path, const QImage*& target) {
-        target = m_assets.loadImage(path, Transparency::BlackKey);
+    auto optionalImage = [&](const QString& path, const QImage*& target,
+                             Transparency mode = Transparency::BlackKey) {
+        target = m_assets.loadImage(path, mode);
     };
     auto optionalGif = [&](const QString& path, const GifClip*& target) {
         target = m_assets.loadGif(path);
@@ -329,7 +330,7 @@ bool GameRenderer::prepare(CharacterId character,
         !gifForStage(QStringLiteral("character/太阳神/阿波罗挥砍.gif"),
                      sun.attack, needsSun) ||
         !imageForStage(QStringLiteral("character/太阳神/太阳神死亡.png"),
-                       sun.death, needsSun)) {
+                       sun.death, needsSun, Transparency::Alpha)) {
         return false;
     }
     auto& love = candidate.characters[characterIndex(CharacterId::Love)];
@@ -339,7 +340,7 @@ bool GameRenderer::prepare(CharacterId character,
         !gifForStage(QStringLiteral("character/爱神/爱神行走.gif"),
                      love.walk, needsLove) ||
         !imageForStage(QStringLiteral("character/爱神/爱神死亡.png"),
-                       love.death, needsLove)) {
+                       love.death, needsLove, Transparency::Alpha)) {
         return false;
     }
 
@@ -350,7 +351,7 @@ bool GameRenderer::prepare(CharacterId character,
     auto& ape = candidate.entities.enemies[1];
     if (!gifForStage(QStringLiteral("character/冰原/大雪猿/大雪猿待机.gif"), ape.idle, needsElite) ||
         !gifForStage(QStringLiteral("character/冰原/大雪猿/大雪猿行走.gif"), ape.walk, needsElite) ||
-        !imageForStage(QStringLiteral("character/冰原/大雪猿/大雪猿死亡.png"), ape.death, needsElite)) {
+        !imageForStage(QStringLiteral("character/冰原/大雪猿/大雪猿死亡.png"), ape.death, needsElite, Transparency::Alpha)) {
         return false;
     }
     ape.drawSize = 128.0;
@@ -360,7 +361,7 @@ bool GameRenderer::prepare(CharacterId character,
         !gifForStage(QStringLiteral("character/冰原/雪山大猿王/雪山大猿王行走.gif"), boss.walk, needsBoss) ||
         !gifForStage(QStringLiteral("character/冰原/雪山大猿王/雪山大猿王怒吼.gif"), boss.roar, needsBoss) ||
         !gifForStage(QStringLiteral("character/冰原/雪山大猿王/雪山大猿王跳.gif"), boss.jump, needsBoss) ||
-        !imageForStage(QStringLiteral("character/冰原/雪山大猿王/雪山大猿王死亡.png"), boss.death, needsBoss)) {
+        !imageForStage(QStringLiteral("character/冰原/雪山大猿王/雪山大猿王死亡.png"), boss.death, needsBoss, Transparency::Alpha)) {
         return false;
     }
     boss.drawSize = 180.0;
@@ -405,7 +406,8 @@ bool GameRenderer::prepare(CharacterId character,
     optionalImage(QStringLiteral("character/爱神/爱神净化法阵.png"), candidate.entities.lovePurify);
     // B-04 composite skill graphics (optional for legacy minimal asset fixtures).
     optionalImage(QStringLiteral("character/月神/月神火球光环.png"), candidate.moonFireballAura);
-    optionalImage(QStringLiteral("character/爱神/十字架.png"), candidate.loveCross);
+    optionalImage(QStringLiteral("character/爱神/十字架.png"), candidate.loveCross,
+                  Transparency::Alpha);
     optionalImage(QStringLiteral("character/爱神/粒子.png"), candidate.loveParticle);
 
     if (!imageForStage(QStringLiteral("state/status bar/生命值.png"),
@@ -434,8 +436,12 @@ bool GameRenderer::prepare(CharacterId character,
         }
         const QString path = obstacleImagePath(kind);
         const QImage* image = nullptr;
+        // Rocks and damaged carts contain native alpha plus opaque black details.
+        const Transparency mode =
+            (kind == ObstacleKind::Rock || kind == ObstacleKind::BrokenMinecart)
+                ? Transparency::Alpha : Transparency::BlackKey;
         if (path.isEmpty() ||
-            !requireImage(path, Transparency::BlackKey, image)) {
+            !requireImage(path, mode, image)) {
             if (path.isEmpty() && error) {
                 *error = QStringLiteral("Unsupported Icefield obstacle kind");
             }
