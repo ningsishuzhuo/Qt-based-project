@@ -54,4 +54,5 @@
 - 完整 CTest：7/10 通过；`qt_port_platform` 抛出 C++ 异常（`0xe06d7363`），`qt_port_menu_painter` 在 `QString::~QString` 崩溃，`qt_port_ui_controller` 在 `characterSelectionCyclesAndConfirms` 崩溃。单独重跑这三项仍复现。它们使用未修改的独立测试目标；根因未能从本地 Qt/MSVC 不同版本的运行环境中确定，不报告为通过，也未修改 A/B/C 代码。
 - `clang-format 22.1.3 --dry-run --Werror --lines=1954:2036 tests/tst_game_session.cpp`：D-05 修改所在函数范围通过。整份历史测试文件检查会在未修改的 Boss 交叉弹幕测试区域报告 8 处既存格式差异（约第 2363–2401 行）；为避免 D-05 范围外格式化，没有改动这些行。
 - `git diff --check`：通过。
-- 未在本轮运行固定原版工程的自动化构建、与 Qt 版逐帧同步的原版/Qt 实时对照，也未执行新增角色/敌人的窗口主循环扩展演练；将这些列为未执行项供 A-06 评估。GitHub Windows/Linux CI 将在本 PR 上实际触发，结果另行报告；未结束的检查不视为通过。
+- GitHub PR #52 的提交 `f3c417202415589ab460a3db4d576be3ad592eab`：Windows 与 Linux Qt build workflow 全部通过（[Windows](https://github.com/ningsishuzhuo/Qt-based-project/actions/runs/45612672756/job/139199975264)，[Linux](https://github.com/ningsishuzhuo/Qt-based-project/actions/runs/45612672756/job/139199975868)）；macOS Qt 6.12.0 完整构建、两项 Boss 定向回归和完整 CTest 均通过（[macOS run](https://github.com/ningsishuzhuo/Qt-based-project/actions/runs/45612672728/job/139199975352)）。这些结果属于该提交；后续提交的 CI 状态须按新 HEAD 重新确认。
+- 未在本轮运行固定原版工程的自动化构建、与 Qt 版逐帧同步的原版/Qt 实时对照，也未执行新增角色/敌人的窗口主循环扩展演练；将这些列为未执行项供 A-06 评估。
