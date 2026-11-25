@@ -65,13 +65,24 @@ void drawUltimate(QPainter& painter, const GameState& state,
     const QRectF slot(state.camera.logicalSize.width() - 24.0 - kUltimateSize,
                       18.0, kUltimateSize, kUltimateSize);
 
-    // Work on the final 58x58 pixels, not a possibly 1152x1152 source every
-    // 30ms frame. HUD drawing must not slow or alter the simulation cadence.
-    const QImage colored = icon->scaled(int(kUltimateSize), int(kUltimateSize),
+    // Prepare the 58x58 variants only when the source image changes.
+    // cacheKey() also changes if the image is modified in place, so this
+    // remains valid across AssetStore reloads without holding source pointers.
+    struct IconVariants {
+        qint64 sourceKey = 0;
+        QImage colored;
+        QImage grayscale;
+    };
+    static thread_local IconVariants variants;
+    const qint64 sourceKey = icon->cacheKey();
+    if (variants.sourceKey != sourceKey || variants.colored.isNull()) {
+        variants.colored = icon->scaled(int(kUltimateSize), int(kUltimateSize),
                                         Qt::IgnoreAspectRatio,
                                         Qt::FastTransformation);
-    const QImage grayscale = grayIcon(colored);
-    painter.drawImage(slot, grayscale);
+        variants.grayscale = grayIcon(variants.colored);
+        variants.sourceKey = sourceKey;
+    }
+    painter.drawImage(slot, variants.grayscale);
 
     qreal colorRatio = 1.0;
     const PlayerState& player = state.player;
@@ -93,7 +104,7 @@ void drawUltimate(QPainter& painter, const GameState& state,
         painter.setClipRect(QRectF(slot.left(),
                                    slot.bottom() - slot.height() * colorRatio,
                                    slot.width(), slot.height() * colorRatio));
-        painter.drawImage(slot, colored);
+        painter.drawImage(slot, variants.colored);
         painter.restore();
     }
 }

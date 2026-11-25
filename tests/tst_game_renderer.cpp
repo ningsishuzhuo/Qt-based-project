@@ -6,6 +6,7 @@
 #include "render/asset_store.h"
 #include "render/game_renderer.h"
 #include "render/minimap_renderer.h"
+#include "render/sprite_draw.h"
 #include "render/world_entity_renderer.h"
 #include "platform/viewport_transform.h"
 
@@ -259,6 +260,7 @@ private slots:
     void iceSpikeExpansionMatchesOriginalEndpoints();
     void resetDoesNotRetainPreviousGameEffects();
     void allCharactersCanPrepareAndDraw();
+    void deathSpritesPreserveOpaqueBlackPixels();
 };
 
 void GameRendererTest::minimalSnapshotDrawAndRepeat() {
@@ -923,6 +925,68 @@ void GameRendererTest::allCharactersCanPrepareAndDraw() {
 
         QCOMPARE(snapshot.player.character, before.player.character);
         QCOMPARE(renderToImage(renderer, snapshot), image);
+    }
+}
+
+void GameRendererTest::deathSpritesPreserveOpaqueBlackPixels() {
+    // Each original death PNG contains transparent regions and opaque black
+    // outline pixels. Black-keying it erases those outlines.
+    struct DeathCase {
+        CharacterId character;
+        QString path;
+    };
+    const DeathCase cases[] = {
+        {CharacterId::Moon, QStringLiteral("character/月神/月神死亡.png")},
+        {CharacterId::Sun, QStringLiteral("character/太阳神/太阳神死亡.png")},
+        {CharacterId::Love, QStringLiteral("character/爱神/爱神死亡.png")}
+    };
+
+    AssetStore assets;
+    GameRenderer renderer(assets);
+    const LevelDefinition level = minimalLevel();
+    QString error;
+
+    for (const DeathCase& deathCase : cases) {
+        QVERIFY2(renderer.prepare(deathCase.character, level, &error),
+                 qPrintable(error));
+        const QImage* source = assets.loadImage(deathCase.path,
+                                                Transparency::Alpha, &error);
+        QVERIFY2(source != nullptr, qPrintable(error));
+        QVERIFY(!source->isNull());
+
+        bool containsOpaqueBlack = false;
+        bool containsTransparency = false;
+        for (int y = 0; y < source->height(); ++y) {
+            for (int x = 0; x < source->width(); ++x) {
+                const QColor color = source->pixelColor(x, y);
+                containsOpaqueBlack |= color == QColor(0, 0, 0, 255);
+                containsTransparency |= color.alpha() < 255;
+            }
+        }
+        QVERIFY2(containsOpaqueBlack, "Test asset has no opaque black outline");
+        QVERIFY2(containsTransparency, "Test asset has no native transparency");
+
+        GameState state = sampleSnapshot(level);
+        state.player.character = deathCase.character;
+        state.player.pose.action = ActorAction::Dead;
+        state.player.pose.faceRight = true;
+        state.enemies.clear();
+        state.attacks.clear();
+        state.obstacles.clear();
+
+        const QImage actual = renderToImage(renderer, state);
+        GameState withoutPlayer = state;
+        withoutPlayer.player.pose.worldPosition = QPointF(-1000.0, -1000.0);
+        QImage expected = renderToImage(renderer, withoutPlayer);
+        {
+            QPainter painter(&expected);
+            // All three native death sprites are square and rendered at 96x96.
+            drawSprite(painter, *source,
+                       SpriteDraw{QRect{}, QRectF(352.0, 252.0, 96.0, 96.0)});
+        }
+        QVERIFY2(actual.copy(352, 252, 96, 96) ==
+                     expected.copy(352, 252, 96, 96),
+                 "GameRenderer lost the original death sprite alpha/outline");
     }
 }
 

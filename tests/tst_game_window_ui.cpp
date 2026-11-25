@@ -269,7 +269,7 @@ private slots:
         QCOMPARE(GameWindowTestAccess::context(window, now + 3000).result.outcome, GameOutcome::None);
     }
 
-    void resultScreensRenderCorrectColors() {
+    void resultScreensRenderOriginalGrayTitles() {
         const GameOutcome outcomes[] = {
             GameOutcome::Defeat,
             GameOutcome::Victory
@@ -318,7 +318,7 @@ private slots:
                 outcome
             );
 
-            // C-03 fades the title in over the first 700 ms.
+            // The original fades the Type-font title from black to gray-white in 700 ms.
             QVERIFY(waitForStep(window, now + 700) >= 0);
             window.repaint();
 
@@ -335,18 +335,14 @@ private slots:
                     ++x) {
                     const QColor color = image.pixelColor(x, y);
 
-                    if (outcome == GameOutcome::Defeat) {
-                        if (color.red() > 210 &&
-                            color.green() < 160 &&
-                            color.blue() < 160) {
-                            ++titlePixels;
-                        }
-                    } else {
-                        if (color.red() > 210 &&
-                            color.green() > 170 &&
-                            color.blue() < 155) {
-                            ++titlePixels;
-                        }
+                    // Original title uses RGB(220, 226, 236), not
+                    // red for defeat or yellow for victory.
+                    if (color.red() >= 210 && color.red() <= 230 &&
+                        color.green() >= 216 && color.green() <= 236 &&
+                        color.blue() >= 226 && color.blue() <= 246 &&
+                        color.red() < color.green() &&
+                        color.green() < color.blue()) {
+                        ++titlePixels;
                     }
                 }
             }
@@ -355,7 +351,7 @@ private slots:
                 titlePixels > 50,
                 outcome == GameOutcome::Victory
                     ? "VICTORY title was not rendered"
-                    : "DEFEAT title was not rendered"
+                    : "GAME OVER title was not rendered"
             );
         }
     }

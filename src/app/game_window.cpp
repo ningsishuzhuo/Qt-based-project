@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <QFocusEvent>
 #include <QFont>
+#include <QFontDatabase>
 #include <QImageReader>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -49,6 +50,16 @@ GameWindow::GameWindow(QWidget *parent, LevelId launchLevel)
     // AssetStore must be alive before UiController loads its resources.
     if (!m_ui.load(&m_uiLoadError)) {
         m_lastError = m_uiLoadError;
+    }
+
+    // Match the original result overlay's Type font. AssetStore reuses
+    // the font registered by MenuPainter; do not register fonts per frame.
+    const int resultFontId = m_assets.loadFont(QStringLiteral("Type.ttf"));
+    if (resultFontId >= 0) {
+        const QStringList families = QFontDatabase::applicationFontFamilies(resultFontId);
+        if (!families.isEmpty()) {
+            m_resultFontFamily = families.front();
+        }
     }
 
     // Load logo frames once and report the exact resource path and reason
@@ -210,10 +221,7 @@ void GameWindow::paintEvent(QPaintEvent *) {
 
         painter.save();
 
-        painter.fillRect(
-            QRectF(0.0, 0.0, kLogicalWidth, kLogicalHeight),
-            QColor(0, 0, 0, 190));
-
+        // The original draws result text directly over the last battle frame.
         const bool victory =
             context.result.outcome == GameOutcome::Victory;
 
@@ -226,45 +234,44 @@ void GameWindow::paintEvent(QPaintEvent *) {
             0,
             context.nowMs - resultStartedAtMs);
 
-        const int titleAlpha = static_cast<int>(
-            std::clamp<qreal>(
-                fadeElapsedMs * 255.0 / kGameOverFadeInMs,
-                0.0,
-                255.0));
+        const qreal progress = std::clamp<qreal>(
+            static_cast<qreal>(fadeElapsedMs) / kGameOverFadeInMs,
+            0.0,
+            1.0);
+        const QColor revealColor(
+            static_cast<int>(220 * progress),
+            static_cast<int>(226 * progress),
+            static_cast<int>(236 * progress));
 
         QFont resultFont = painter.font();
-        resultFont.setPixelSize(72);
-        resultFont.setBold(true);
-
-        QColor titleColor = victory
-            ? QColor(255, 220, 100)
-            : QColor(255, 100, 100);
-
-        titleColor.setAlpha(titleAlpha);
+        if (!m_resultFontFamily.isEmpty()) {
+            resultFont.setFamily(m_resultFontFamily);
+        }
+        resultFont.setPixelSize(104);
+        resultFont.setWeight(QFont::Black);
 
         painter.setFont(resultFont);
-        painter.setPen(titleColor);
-
+        painter.setPen(revealColor);
         painter.drawText(
-            QRectF(0.0, 190.0, kLogicalWidth, 150.0),
+            QRectF(0.0, 170.0, kLogicalWidth, 160.0),
             Qt::AlignCenter,
             victory
                 ? QStringLiteral("VICTORY")
-                : QStringLiteral("DEFEAT"));
+                : QStringLiteral("GAME OVER"));
 
         // Show the return prompt only after GameSession's allowed time.
         if (context.result.returnAllowedAtMs &&
             context.nowMs >= *context.result.returnAllowedAtMs) {
 
-            QFont promptFont = painter.font();
+            QFont promptFont(QStringLiteral("SimSun"));
             promptFont.setPixelSize(24);
-            promptFont.setBold(false);
+            promptFont.setWeight(QFont::Normal);
 
             painter.setFont(promptFont);
-            painter.setPen(QColor(255, 255, 255));
+            painter.setPen(revealColor);
 
             painter.drawText(
-                QRectF(0.0, 380.0, kLogicalWidth, 60.0),
+                QRectF(0.0, 528.0, kLogicalWidth, 48.0),
                 Qt::AlignCenter,
                 QStringLiteral("按任意键返回"));
         }
