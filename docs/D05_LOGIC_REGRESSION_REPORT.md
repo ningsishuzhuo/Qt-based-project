@@ -6,6 +6,7 @@
 - 原版基线：`ningsishuzhuo/Final-Project`，固定提交 `94b4ce9b1199c6e64d448755084850acd9769a5a`。
 - 依据：`docs/tasks/D_COMBAT_AI.md` 的 D-05、`docs/MIGRATION.md`、A-05 场景集成测试，以及 `src/game/game_session.cpp`、`src/game/level/level_controller.cpp` 和 `tests/tst_game_session.cpp`。
 - 本次生产代码没有发现需要改动的 D-05 回归问题；只扩展了会话重开测试，并形成此报告。未调整玩法数值、敌人生成或 A 的阶段调度。
+- **交付状态：部分完成，PR 关联为 `Refs #26`。** 完整实战与原版运行对照，以及沿真实选角/关卡生成路径验证新角色或敌人不需修改窗口主循环，仍待补齐；这些证据补齐前 Issue 保持开启。
 
 ## 原版运行路径核对
 
@@ -21,7 +22,7 @@
 
 ## 阶段、输入边沿与重置
 
-新增扩展 `GameSessionTest::reinitializeClearsCombatStateAndNewGameIsIndependent()`：先创建 Moon 充能状态，再以固定时间、固定种子依次在同一会话中启动 Sun、Love、Moon；每次检查角色初始属性、结果为 `None`、敌人集合为新局数据、效果/攻击/掉落容器已清空，并向新局发送旧局样式的 Released 事件，确认不会残留旧充能、技能效果或玩家攻击。测试重复注入临时攻击和掉落数据，以覆盖连续多次重开清理。
+新增扩展 `GameSessionTest::reinitializeClearsCombatStateAndNewGameIsIndependent()`：先创建 Moon 充能状态及临时攻击/掉落，再将玩家生命置零并推进固定逻辑步，确认旧局结果为 Defeat。随后以固定时间、固定种子依次在同一会话中重开 Moon、Sun、Love；每次都先断言新局结果恢复为 `None`、角色属性重置、效果/攻击/掉落清空，再在发送任何 Released 事件之前发出新的合法 Attack Pressed，并确认对应角色动作/消耗实际发生。这样即使旧局只残留 `attackHeld` 或非 `None` 结果，测试也会失败。测试未声称验证完整胜利战斗或原版实时对照。
 
 原版 `level_map_lifecycle.cpp` 重置多个全局字段并使用时钟随机播种；Qt 版使用 `SessionOptions::randomSeed` 和显式时间入口，能在相同输入、种子和逻辑时间下重复检查。两套伪随机数算法不同，因此不要求 Qt 与原版产生逐只完全相同的随机出生坐标；本次未以该差异调整关卡或玩法。
 
@@ -31,10 +32,10 @@
 
 - 定义和无效 ID：`definitionsUseRuntimeValuesAndRejectUnknownIds()`。
 - 初始化失败保留旧状态、阶段整批校验及失败不部分提交：`initializeBuildsStateAndRejectsInvalidInputsWithoutReplacingIt()`、`initialStageValidatesAndCommitsAtInitializationTime()`、`unresolvableStageSpawnsDoNotCommit()`、`bossDisabledAndInvalidCommandsLeaveStateUnchanged()`。
-- 普通/精英上限和 Boss 替换：`sixEnemyRuleKeepsNearestAndMarksTheRest()`、`bossStageReplacesNormalGroupAtomically()`。
+- 普通/精英上限和 Boss 替换：`sixEnemyRuleKeepsNearestAndMarksTheRestDead()`、`bossStageReplacesNormalGroupAtomically()`。
 - 伤害、攻击边沿、冷却与碰撞：Moon、Sun、Love 技能测试，以及矿工弹、普通/强化震荡波、Boss 弹幕/冰刺测试（见上表）。
 - 死亡、胜负和延时：`deadEnemyStopsFiringAndContactCollision()`、`deathProducesDelayedDefeatAndLocksPlayerInput()`、`bossVictoryRequiresAllEnemiesDeadAndUsesReturnDelay()`。
-- 重复结束与重开：`uninitializedQueriesAndEndAreSafe()`、`endAndReinitializeIsolateSessions()`、本次扩展的 `reinitializeClearsCombatStateAndNewGameIsIndependent()`。
+- 重复结束与重开：`uninitializedQueriesAndEndAreSafe()`、`endAndReinitializeIsolateSessions()`、本次扩展的 `reinitializeClearsCombatStateAndNewGameIsIndependent()`（含 Defeat → 新局 None、以及 Released 前的新 Pressed）。
 - 阶段/绘图隔离：`stageTransitionDoesNotRegenerateAfterBossPhase()`、`readOnlyStateQueriesDoNotDependOnRedrawFrequency()`；A-05 的 `fullIcefieldStartsAndRestartsForEachCharacter()`、`minimalCombatThroughSceneController()` 覆盖场景接入。
 
 ## A-06 扩展入口与职责
@@ -48,11 +49,11 @@
 
 本地环境为 Qt 6.9.3、MSVC 14.51、CMake/Ninja Release，和团队 CI 的 Qt 6.12.0 + MSVC 2022/v143 不同。
 
-- `cmake --build build-d03 --config Release`：通过；Ninja 报告无待构建目标。目标测试可执行文件时间晚于本次测试源文件修改时间。
+- `cmake --build build-d03 --config Release --target qt_port_game_tests`：通过；本轮重新编译了 `tests/tst_game_session.cpp` 并链接测试程序。
 - `ctest --test-dir build-d03 --output-on-failure -R '^qt_port_game_session$'`：通过，1/1。
 - A-05 集成相关 `qt_port_game_window_ui`：完整本地 CTest 中通过，1/1。
 - 完整 CTest：7/10 通过；`qt_port_platform` 抛出 C++ 异常（`0xe06d7363`），`qt_port_menu_painter` 在 `QString::~QString` 崩溃，`qt_port_ui_controller` 在 `characterSelectionCyclesAndConfirms` 崩溃。单独重跑这三项仍复现。它们使用未修改的独立测试目标；根因未能从本地 Qt/MSVC 不同版本的运行环境中确定，不报告为通过，也未修改 A/B/C 代码。
-- `clang-format 22.1.3 --dry-run --Werror --lines=1954:2036 tests/tst_game_session.cpp`：D-05 修改所在函数范围通过。整份历史测试文件检查会在未修改的 Boss 交叉弹幕测试区域报告 8 处既存格式差异（约第 2363–2401 行）；为避免 D-05 范围外格式化，没有改动这些行。
+- `clang-format 22.1.3 --dry-run --Werror --lines=1954:2049 tests/tst_game_session.cpp`：D-05 修改所在函数范围通过。整份历史测试文件检查会在未修改的 Boss 交叉弹幕测试区域报告 8 处既存格式差异（约第 2363–2401 行）；为避免 D-05 范围外格式化，没有改动这些行。
 - `git diff --check`：通过。
-- GitHub PR #52 的提交 `f3c417202415589ab460a3db4d576be3ad592eab`：Windows 与 Linux Qt build workflow 全部通过（[Windows](https://github.com/ningsishuzhuo/Qt-based-project/actions/runs/45612672756/job/139199975264)，[Linux](https://github.com/ningsishuzhuo/Qt-based-project/actions/runs/45612672756/job/139199975868)）；macOS Qt 6.12.0 完整构建、两项 Boss 定向回归和完整 CTest 均通过（[macOS run](https://github.com/ningsishuzhuo/Qt-based-project/actions/runs/45612672728/job/139199975352)）。这些结果属于该提交；后续提交的 CI 状态须按新 HEAD 重新确认。
-- 未在本轮运行固定原版工程的自动化构建、与 Qt 版逐帧同步的原版/Qt 实时对照，也未执行新增角色/敌人的窗口主循环扩展演练；将这些列为未执行项供 A-06 评估。
+- 上一轮已提交代码 `f3c417202415589ab460a3db4d576be3ad592eab` 的 GitHub Windows/Linux/macOS CI 全部通过（[Windows](https://github.com/ningsishuzhuo/Qt-based-project/actions/runs/45612672756/job/139199975264)、[Linux](https://github.com/ningsishuzhuo/Qt-based-project/actions/runs/45612672756/job/139199975868)、[macOS](https://github.com/ningsishuzhuo/Qt-based-project/actions/runs/45612672728/job/139199975352)）。这些结果不代表本次审核修订的新 HEAD；当前 HEAD 的 CI 以 PR #52 最新检查为准。
+- 未在本轮运行固定原版工程的自动化构建或完整实战，也未进行原版/Qt 实时对照；因此上文原版核对是对固定提交源代码与 Qt 实现/测试的比对，不是完整实战验证。未执行沿真实选角/关卡生成入口新增角色或敌人、确认无需改窗口主循环的扩展演练。上述项目仍是 D-05 未完成的验收证据，后续完成前 Issue #26 保持开启，供任务负责人继续处理并由 A-06 汇总。

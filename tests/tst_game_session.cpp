@@ -1986,7 +1986,11 @@ void GameSessionTest::reinitializeClearsCombatStateAndNewGameIsIndependent() {
     };
 
     injectTransientViewState(9000);
-    const std::vector<CharacterId> restartCharacters = {CharacterId::Sun, CharacterId::Love, CharacterId::Moon};
+    const_cast<GameState *>(session.state())->player.hp = 0;
+    QVERIFY2(runD02Step(session, levels, InputFrame{}, 30, &error), qPrintable(error));
+    QCOMPARE(session.result().outcome, GameOutcome::Defeat);
+
+    const std::vector<CharacterId> restartCharacters = {CharacterId::Moon, CharacterId::Sun, CharacterId::Love};
     quint64 eventSequence = 2;
     for (std::size_t index = 0; index < restartCharacters.size(); ++index) {
         SessionOptions options;
@@ -2011,22 +2015,31 @@ void GameSessionTest::reinitializeClearsCombatStateAndNewGameIsIndependent() {
         QCOMPARE(session.state()->enemies.size(), std::size_t(1));
         QCOMPARE(session.state()->enemies.front().hp, 5);
         QVERIFY(session.state()->enemies.front().alive);
-        QCOMPARE(static_cast<int>(session.result().outcome), static_cast<int>(GameOutcome::None));
 
-        InputFrame staleRelease;
-        staleRelease.events.push_back(attackEvent(InputEventKind::Released, eventSequence++, QPointF(), false));
-        QVERIFY2(runD02Step(session, levels, staleRelease, restartAtMs, &error), qPrintable(error));
-        QVERIFY(!session.state()->player.charging);
-        QVERIFY(!session.state()->player.chargeStartedAtMs.has_value());
-        QVERIFY(std::none_of(session.state()->effects.cbegin(), session.state()->effects.cend(),
-                             [](const EffectView &effect) {
-                                 return effect.kind == EffectKind::MoonCharge || effect.kind == EffectKind::MoonRain;
-                             }));
-        QVERIFY(std::none_of(
-            session.state()->attacks.cbegin(), session.state()->attacks.cend(), [](const AttackView &attack) {
-                return attack.kind == AttackKind::PlayerBullet || attack.kind == AttackKind::LoveBullet ||
-                       attack.kind == AttackKind::LoveUltimateBullet || attack.kind == AttackKind::SunSwordQi;
-            }));
+        QCOMPARE(session.result().outcome, GameOutcome::None);
+
+        InputFrame freshPress;
+        freshPress.heldActions.insert(InputAction::Attack);
+        freshPress.events.push_back(
+            attackEvent(InputEventKind::Pressed, eventSequence++, enemyLogicalPosition(*session.state()), true));
+        QVERIFY2(runD02Step(session, levels, freshPress, restartAtMs, &error), qPrintable(error));
+        switch (options.character) {
+        case CharacterId::Moon:
+            QVERIFY(session.state()->player.charging);
+            QVERIFY(std::any_of(session.state()->effects.cbegin(), session.state()->effects.cend(),
+                                [](const EffectView &effect) { return effect.kind == EffectKind::MoonCharge; }));
+            break;
+        case CharacterId::Sun:
+            QVERIFY(session.state()->player.attackReadyAtMs > restartAtMs);
+            QVERIFY(std::any_of(session.state()->effects.cbegin(), session.state()->effects.cend(),
+                                [](const EffectView &effect) { return effect.kind == EffectKind::SunSlash; }));
+            break;
+        case CharacterId::Love:
+            QVERIFY(session.state()->player.energy < static_cast<float>(session.state()->player.maxEnergy));
+            QVERIFY(std::any_of(session.state()->attacks.cbegin(), session.state()->attacks.cend(),
+                                [](const AttackView &attack) { return attack.kind == AttackKind::LoveBullet; }));
+            break;
+        }
 
         if (index + 1 < restartCharacters.size()) {
             injectTransientViewState(static_cast<EntityId>(9100 + index * 2));
