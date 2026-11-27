@@ -58,3 +58,13 @@ jobs:
         run: cmake --build build --config Debug --parallel 2
       - name: Test
         run: ctest --test-dir build -C Debug --output-on-failure
+      - name: Build Release package target
+        run: cmake --build build --config Release --parallel 2 --target final_project_qt
+      - name: Package Windows application
+        run: pwsh -File tools/package_windows.ps1 -BuildDir build -Config Release -OutDir dist/FinalProjectQt-windows-x64
+      - name: Upload Windows package
+        uses: actions/upload-artifact@v4
+        with:
+          name: FinalProjectQt-windows-x64
+          path: dist/FinalProjectQt-windows-x64
+          if-no-files-found: error

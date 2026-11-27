@@ -37,20 +37,36 @@ Linux 先安装 CMake、Ninja、C++ 编译器，以及 Qt 官方套件需要的�
 
 Windows/Linux CI 的版本统一设置在 `.github/workflows/build.yml` 的 `env.QT_VERSION`。两个平台均通过 `install-qt-action` 安装该版本和 `qtmultimedia`。Windows 使用 `win64_msvc2022_64`，Linux 使用 `linux_gcc_64`。调整版本后，在 PR 中确认两平台的素材校验、构建和测试结果。
 
-### Windows Qt Multimedia 部署
+macOS CI 由 [qt-macos-b03.yml](../.github/workflows/qt-macos-b03.yml) 运行，使用 `macos-15-intel` 和 Qt 6.12.0（含 Multimedia）。
 
-Windows 发布版本除主程序和 `assets` 外，还需要部署 Qt Multimedia 运行依赖。推荐使用与构建套件匹配的 `windeployqt` 自动收集依赖，并显式启用 Multimedia 插件：
+### 启动与素材校验
+
+默认运行 `final_project_qt`，依次进入 Logo、主菜单、选角和冰原正式关卡。`final_project_qt --minimal` 保留单敌人联调路径，可选择 Moon 进入冰原、击败矿工并按 Esc 返回菜单。
+
+构建时自动把 `assets` 复制到程序旁边，程序通过自身目录定位资源。素材校验使用 `python3 tools/verify_assets.py`（Windows 也可用 `python`）。当前交付验证范围见 [A-06 交付汇总](A06_DELIVERY_SUMMARY.md)。
+
+### Windows x64 正式运行包
+
+在启用 Qt 6.12.0 MSVC 2022 x64 套件和 VS 2022 编译环境的 PowerShell 中，从仓库根目录执行：
 
 ```powershell
-windeployqt --release --add-plugin-types multimedia .\build\Release\final_project_qt.exe
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release --parallel 2
+pwsh -File tools/package_windows.ps1 -BuildDir build -Config Release -OutDir dist/FinalProjectQt-windows-x64
 ```
 
-部署时应确认包含 Qt Multimedia 插件（`multimedia/ffmpegmediaplugin.dll`、`multimedia/windowsmediaplugin.dll`）及 FFmpeg 运行库（`avcodec`、`avformat`、`avutil`、`swresample`、`swscale`）。手工部署时还需注意 `Qt6Multimedia.dll` 对 `Qt6Network.dll` 的依赖。
+[打包脚本](../tools/package_windows.ps1) 会替换指定输出目录，复制程序与素材，执行 `windeployqt --release --compiler-runtime --add-plugin-types multimedia` 并校验关键 DLL、平台与 Multimedia 插件、字体和四首 MP3。可通过 `-WinDeployQt` 指定匹配 Qt 套件的工具路径。
 
-Debug 构建使用带 `d` 后缀的 Qt Debug DLL，不能与 Release 运行库混用。最终发布包应在未安装 Qt 的干净 Windows 环境中验证。
+[Qt build](../.github/workflows/build.yml) 的 Windows job 构建 Release 并上传 `FinalProjectQt-windows-x64` Artifact。下载对应 PR 最新提交的产物，完整解压后运行其中的 `final_project_qt.exe`。正式包在另一台干净 Windows 电脑上的验收仍待执行。
 
-构建时自动把 `assets` 复制到程序旁边。程序从自身目录读取资源，不依赖启动终端的工作目录。当前窗口显示原版 Logo，可用 Esc/F4 退出。
+### macOS 正式运行包
 
-原素材校验：`python tools/verify_assets.py`（Linux 可用 `python3`）。自动构建记录见仓库 Actions，检查范围是当前骨架，尚不覆盖完整游戏。
+在仓库根目录执行，先将 `QT_PREFIX` 设置为本机 Qt 6.12.0 macOS 套件的绝对路径：
 
-A-04 最小联调通过 `final_project_qt --minimal` 启动，依次进入菜单、选择 Moon、进入冰原并击败矿工，按 Esc 返回；不带参数的正式关卡尚不可开始。
+```sh
+cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_PREFIX"
+cmake --build build-release --parallel 2
+bash tools/package_macos.sh --build-dir build-release --out-dir dist/FinalProjectQt-macos --qt-prefix "$QT_PREFIX"
+```
+
+[打包脚本](../tools/package_macos.sh) 会替换输出目录，使用 `macdeployqt` 部署依赖，将素材放入 App 并建立相对链接，执行 ad hoc 签名和校验。在可用图形会话中打开 `dist/FinalProjectQt-macos/FinalProjectQt.app`。桌面实测状态见 [A-06 交付汇总](A06_DELIVERY_SUMMARY.md)。
