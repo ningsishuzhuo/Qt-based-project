@@ -17,6 +17,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QResizeEvent>
+#include <QSet>
 
 #include <algorithm>
 
@@ -36,6 +37,15 @@ GameWindow::GameWindow(QWidget *parent, LevelId launchLevel)
       m_ui(m_assets, [this](VolumeChannel channel, int delta) {
           adjustVolume(channel, delta);
       }) {
+
+    connect(&m_audio, &AudioService::errorOccurred, this,
+            [reported = QSet<QString>()](const QString &path, const QString &reason) mutable {
+                const QString message = path + QStringLiteral(": ") + reason;
+                if (!reported.contains(message)) {
+                    reported.insert(message);
+                    qWarning().noquote() << QStringLiteral("Audio error:") << message;
+                }
+            });
 
     setWindowTitle(QStringLiteral("Final Project — Qt"));
     resize(

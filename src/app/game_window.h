@@ -67,7 +67,8 @@ class GameWindow final : public QWidget {
     InputState m_input;
     ViewportTransform m_viewport;
 
-    // AssetStore must outlive UiController because MenuPainter references it.
+    // Declared first so m_timer, m_ui, m_sceneController and m_audio are
+    // destroyed before the assets they may borrow.
     AssetStore m_assets;
 
     // AudioService owns music playback and volume settings.

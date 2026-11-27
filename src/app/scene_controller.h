@@ -28,7 +28,7 @@ class SceneController final {
 
     bool request(const SceneRequest &request, qint64 nowMs, QString *error = nullptr);
     bool step(InputFrame input, qint64 nowMs, QString *error = nullptr);
-    // A-04 calls this after D commits an actual battle outcome.
+    // step() calls this when the battle reaches an outcome.
     bool enterResult(const GameResult &result, qint64 nowMs, QString *error = nullptr);
 
   private:

@@ -40,6 +40,15 @@ add_library(qt_port_core STATIC
     src/platform/viewport_transform.cpp
     src/platform/viewport_transform.h
 
+    src/render/game_renderer.h
+    src/render/game_renderer.cpp
+
+    src/render/hud_renderer.h
+    src/render/hud_renderer.cpp
+
+    src/render/minimap_renderer.h
+    src/render/minimap_renderer.cpp
+
     src/render/asset_store.cpp
     src/render/asset_store.h
     src/render/sprite_draw.cpp
@@ -57,7 +66,7 @@ target_include_directories(qt_port_core PUBLIC src)
 target_link_libraries(qt_port_core PUBLIC Qt6::Widgets Qt6::Multimedia qt_port_game)
 
 add_executable(final_project_qt src/main.cpp)
-target_link_libraries(final_project_qt PRIVATE qt_port_core Qt6::Multimedia)
+target_link_libraries(final_project_qt PRIVATE qt_port_core)
 
 if(MSVC)
     target_compile_options(qt_port_game PUBLIC /utf-8 /W4)
@@ -158,7 +167,7 @@ if(BUILD_TESTING)
     add_test(NAME qt_port_missing_assets COMMAND qt_port_missing_assets_tests)
     set_tests_properties(qt_port_missing_assets PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
 
-    # B-01 level controller tests.
+    # A-03 level controller tests.
     add_executable(qt_port_level_tests tests/tst_level_controller.cpp)
     target_link_libraries(qt_port_level_tests PRIVATE qt_port_game Qt6::Test)
 
@@ -187,18 +196,6 @@ if(BUILD_TESTING)
     set_tests_properties(qt_port_game_session PROPERTIES TIMEOUT 30)
 
 endif()
-
-# B-02 / B-03 Game Renderer.
-target_sources(qt_port_core PRIVATE
-    src/render/game_renderer.h
-    src/render/game_renderer.cpp
-
-    src/render/hud_renderer.h
-    src/render/hud_renderer.cpp
-
-    src/render/minimap_renderer.h
-    src/render/minimap_renderer.cpp
-)
 
 # B-02: offscreen render-only regression tests.
 if(BUILD_TESTING)
