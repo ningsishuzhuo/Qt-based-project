@@ -45,6 +45,8 @@ macOS CI 由 [qt-macos-b03.yml](../.github/workflows/qt-macos-b03.yml) 运行，
 
 构建时自动把 `assets` 复制到程序旁边，程序通过自身目录定位资源。素材校验使用 `python3 tools/verify_assets.py`（Windows 也可用 `python`）。当前交付验证范围见 [A-06 交付汇总](A06_DELIVERY_SUMMARY.md)。
 
+Windows 构建会在各配置的 10 个测试程序输出目录旁部署对应的 Qt DLL 和 offscreen 平台插件。独立的 `missing_assets_tests` 目录只部署测试运行依赖，保留缺素材测试所需的目录状态。Windows CI 清除 Qt SDK 的 PATH 条目和 Qt/QML 路径变量后，分别运行 Debug 和 Release 的全部 CTest。
+
 ### Windows x64 正式运行包
 
 在启用 Qt 6.12.0 MSVC 2022 x64 套件和 VS 2022 编译环境的 PowerShell 中，从仓库根目录执行：
@@ -57,7 +59,7 @@ pwsh -File tools/package_windows.ps1 -BuildDir build -Config Release -OutDir dis
 
 [打包脚本](../tools/package_windows.ps1) 会替换指定输出目录，复制程序与素材，执行 `windeployqt --release --compiler-runtime --add-plugin-types multimedia` 并校验关键 DLL、平台与 Multimedia 插件、字体和四首 MP3。可通过 `-WinDeployQt` 指定匹配 Qt 套件的工具路径。
 
-[Qt build](../.github/workflows/build.yml) 的 Windows job 构建 Release 并上传 `FinalProjectQt-windows-x64` Artifact。下载对应 PR 最新提交的产物，完整解压后运行其中的 `final_project_qt.exe`。正式包在另一台干净 Windows 电脑上的验收仍待执行。
+[Qt build](../.github/workflows/build.yml) 的 Windows job 打包后在隔离环境校验关键文件，并使用 Windows 加载器检查 Qt DLL 和插件依赖，全程无需打开游戏窗口。验证通过后上传 `FinalProjectQt-windows-x64` Artifact。下载对应 PR 最新提交的产物，完整解压后运行其中的 `final_project_qt.exe`。正式包在另一台干净 Windows 电脑上的验收仍待执行。
 
 ### macOS 正式运行包
 

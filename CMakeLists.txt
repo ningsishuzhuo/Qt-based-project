@@ -195,12 +195,36 @@ if(BUILD_TESTING)
     add_test(NAME qt_port_game_session COMMAND qt_port_game_tests)
     set_tests_properties(qt_port_game_session PROPERTIES TIMEOUT 30)
 
-endif()
-
-# B-02: offscreen render-only regression tests.
-if(BUILD_TESTING)
+    # B-02: offscreen render-only regression tests.
     add_executable(qt_port_renderer_tests tests/tst_game_renderer.cpp)
     target_link_libraries(qt_port_renderer_tests PRIVATE qt_port_core Qt6::Test)
     add_test(NAME qt_port_game_renderer COMMAND qt_port_renderer_tests)
     set_tests_properties(qt_port_game_renderer PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
+    if(WIN32)
+        foreach(test_target IN ITEMS
+            qt_port_tests
+            qt_port_input_scene_tests
+            qt_port_menu_tests
+            qt_port_ui_tests
+            qt_port_game_window_ui_tests
+            qt_port_missing_assets_tests
+            qt_port_level_tests
+            qt_port_audio_tests
+            qt_port_game_tests
+            qt_port_renderer_tests
+        )
+            add_custom_command(TARGET ${test_target} POST_BUILD
+                COMMAND "${CMAKE_COMMAND}"
+                    "-Dwindeployqt=$<TARGET_FILE_DIR:Qt6::Core>/windeployqt.exe"
+                    "-Ddeploy_mode=$<IF:$<CONFIG:Debug>,--debug,--release>"
+                    "-Dtest_exe=$<TARGET_FILE:${test_target}>"
+                    "-Doffscreen_plugin=$<TARGET_FILE:Qt6::QOffscreenIntegrationPlugin>"
+                    "-Doffscreen_name=$<TARGET_FILE_NAME:Qt6::QOffscreenIntegrationPlugin>"
+                    "-Dqt_test_dll=$<TARGET_FILE:Qt6::Test>"
+                    "-Dqt_test_name=$<TARGET_FILE_NAME:Qt6::Test>"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/deploy_windows_test.cmake"
+                VERBATIM
+            )
+        endforeach()
+    endif()
 endif()

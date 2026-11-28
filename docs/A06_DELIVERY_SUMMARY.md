@@ -30,7 +30,8 @@ T2 在独立工作树以 `6383a6c` 为基线，只临时修改 `level_controller
 | macOS Qt 6.12.0 素材与 Release | 素材校验 86/86，干净构建成功，CTest 10/10（38.84 秒）。 |
 | macOS App 内容 | [脚本](../tools/package_macos.sh) 产出 `FinalProjectQt.app`。严格签名验证通过，`otool -L` 检查了 `@rpath`，确认有 `libqcocoa.dylib`、`libffmpegmediaplugin.dylib`、assets 链接、字体与四首 MP3。 |
 | macOS App 桌面运行 | 本机无可用图形会话。从 `/tmp` 直接启动退出 `-6`，日志涉及不可用的 PasteBoard / hiservices-xpcservice 连接。桌面运行和不同工作目录启动均待验证。 |
-| Windows Release | [Windows 脚本](../tools/package_windows.ps1) 部署运行库和 Multimedia 插件并校验关键文件。[Qt build 工作流](../.github/workflows/build.yml) 添加了 Release 构建、打包及上传 `FinalProjectQt-windows-x64` 的步骤。脚本和 CI 正式产物待 Windows runner 执行。 |
+| Windows Release | [Windows 脚本](../tools/package_windows.ps1) 部署运行库和 Multimedia 插件并校验关键文件。[Qt build 工作流](../.github/workflows/build.yml) 在打包后隔离 Qt SDK，校验关键文件并检查 Qt DLL 和插件能否加载，通过后上传 `FinalProjectQt-windows-x64`。本轮修复待 Windows runner 验证。 |
+| Windows CTest | 10 个目标自动部署对应配置的 Qt DLL 和 offscreen 插件，缺素材测试使用独立目录。CI 隔离 Qt SDK 路径后分别运行 Debug 与 Release 全量测试。 |
 | macOS CI | [现有工作流](../.github/workflows/qt-macos-b03.yml) 使用 `macos-15-intel` 和 Qt 6.12.0。本机打包验证独立于 CI。 |
 
 ## 下游验收汇总

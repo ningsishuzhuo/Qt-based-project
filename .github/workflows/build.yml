@@ -56,12 +56,20 @@ jobs:
         run: cmake -S . -B build -A x64 -DBUILD_TESTING=ON
       - name: Build
         run: cmake --build build --config Debug --parallel 2
-      - name: Test
-        run: ctest --test-dir build -C Debug --output-on-failure
-      - name: Build Release package target
-        run: cmake --build build --config Release --parallel 2 --target final_project_qt
+      - name: Test Debug without the Qt SDK
+        run: |
+          & ./tools/verify_windows_isolation.ps1
+          ctest --test-dir build -C Debug --output-on-failure
+      - name: Build Release
+        run: cmake --build build --config Release --parallel 2
+      - name: Test Release without the Qt SDK
+        run: |
+          & ./tools/verify_windows_isolation.ps1
+          ctest --test-dir build -C Release --output-on-failure
       - name: Package Windows application
         run: pwsh -File tools/package_windows.ps1 -BuildDir build -Config Release -OutDir dist/FinalProjectQt-windows-x64
+      - name: Verify Windows package without the Qt SDK
+        run: pwsh -File tools/verify_windows_isolation.ps1 -PackageDir dist/FinalProjectQt-windows-x64
       - name: Upload Windows package
         uses: actions/upload-artifact@v4
         with:
