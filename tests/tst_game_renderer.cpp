@@ -22,6 +22,7 @@
 #include <QtTest/QtTest>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 
 using namespace QtPort;
@@ -410,6 +411,39 @@ void GameRendererTest::moonChargeAndRainRenderFromD02SessionState() {
     const QImage noRainImage = renderToImage(renderer, withoutRain);
     QVERIFY2(changedPixelCount(rainImage, noRainImage) > 100,
              "A real D-02 MoonRain state must render its aim circle and arrow burst");
+    // Compare against the same aim circle without arrows across a complete fall cycle.
+    GameState sampledRain = *rainState;
+    const auto rainIndex = std::distance(rainState->effects.cbegin(), rain);
+    constexpr qreal fullRadius = 165.0;
+    const QPoint center = rainImage.rect().center();
+    sampledRain.effects[rainIndex].worldPosition = QPointF(center) + sampledRain.camera.worldTopLeft;
+    sampledRain.effects[rainIndex].radius = fullRadius;
+    GameState circleOnly = sampledRain;
+    circleOnly.effects[rainIndex].kind = EffectKind::MoonCharge;
+    const int innerExtent = qFloor(fullRadius * 0.65);
+    const int horizontalGap = qCeil(fullRadius * 0.24);
+    // The previous shared landing Y plus half the sprite height could not reach this far down.
+    const int lowerGap = qCeil(fullRadius * 0.46);
+    std::array<int, 4> quadrantPixels{};
+    for (qint64 offsetMs = 0; offsetMs < 420; offsetMs += 30) {
+        sampledRain.nowMs = circleOnly.nowMs = rain->startedAtMs + offsetMs;
+        const QImage arrows = renderToImage(renderer, sampledRain);
+        const QImage circle = renderToImage(renderer, circleOnly);
+        for (int y = -innerExtent; y <= innerExtent; ++y) {
+            for (int x = -innerExtent; x <= innerExtent; ++x) {
+                if (std::abs(x) < horizontalGap || (y > -horizontalGap && y < lowerGap)) {
+                    continue;
+                }
+                const QPoint pixel = center + QPoint(x, y);
+                if (arrows.pixel(pixel) != circle.pixel(pixel)) {
+                    ++quadrantPixels[(y > 0 ? 2 : 0) + (x > 0 ? 1 : 0)];
+                }
+            }
+        }
+    }
+    for (int pixels : quadrantPixels) {
+        QVERIFY2(pixels > 100, "MoonRain arrows must reach away from the center in all four quadrants");
+    }
     QVERIFY2(rainImage.save(previewPath(QStringLiteral("b02_moon_rain.png"))),
              "Could not save the MoonRain regression preview");
 }

@@ -100,7 +100,7 @@ GameWindow::GameWindow(QWidget *parent, LevelId launchLevel)
         m_sceneController.scene(),
         m_sceneController.sceneEnteredAtMs());
 
-    // Logo has no music. Music starts when the scene changes.
+    // Start the initial scene music before the first simulation step.
     synchronizeMusic();
 
     m_timer.setTimerType(Qt::PreciseTimer);

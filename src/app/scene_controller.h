@@ -44,7 +44,7 @@ class SceneController final {
     std::unique_ptr<GameRenderer> m_renderer;
     CharacterId m_character = CharacterId::Moon;
     LevelId m_launchLevelId;
-    SceneId m_scene = SceneId::Logo;
+    SceneId m_scene = SceneId::MainMenu;
     qint64 m_sceneEnteredAtMs = 0;
     qint64 m_lastStepMs = -1;
     bool m_quitRequested = false;

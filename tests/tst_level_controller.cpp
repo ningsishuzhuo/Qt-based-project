@@ -9,7 +9,7 @@ class LevelTest : public QObject {
   private slots:
     void definitionsAndMinimal();
     void schedulingAndReset();
-    void disablingSixEnemyRuleKeepsFormalIcefieldPopulation();
+    void defaultFlagsKeepFormalIcefieldPopulation();
     void manySeedsAndFailureRollback();
     void bossSpawnRespectsViewportAndMapEdges();
     void endedGameDoesNotAdvance();
@@ -42,7 +42,7 @@ void LevelTest::schedulingAndReset() {
     GameSession a, b;
     QString error;
     SessionOptions options;
-    QVERIFY(options.flags.startNormalBattleWithSixEnemies);
+    options.flags.startNormalBattleWithSixEnemies = true;
     const auto *level = controller.definition(LevelId::Icefield);
     controller.reset(42);
     QVERIFY2(a.initialize(options, *level, 0, &error), qPrintable(error));
@@ -98,11 +98,10 @@ void LevelTest::schedulingAndReset() {
     QVERIFY(controller.advance(a, 4, &error));
     QCOMPARE(a.state()->enemies.size(), std::size_t(51));
 }
-void LevelTest::disablingSixEnemyRuleKeepsFormalIcefieldPopulation() {
+void LevelTest::defaultFlagsKeepFormalIcefieldPopulation() {
     LevelController controller;
     GameSession game;
     SessionOptions options;
-    options.flags.startNormalBattleWithSixEnemies = false;
     QVERIFY(!options.flags.startNormalBattleWithSixEnemies);
     QString error;
     const auto *level = controller.definition(LevelId::Icefield);
@@ -111,9 +110,13 @@ void LevelTest::disablingSixEnemyRuleKeepsFormalIcefieldPopulation() {
     QVERIFY2(controller.start(game, 0, &error), qPrintable(error));
 
     QCOMPARE(game.state()->enemies.size(), std::size_t(50));
-    QCOMPARE(std::count_if(game.state()->enemies.begin(), game.state()->enemies.end(),
-                           [](const EnemyState &enemy) { return enemy.alive; }),
-             50);
+    const auto &enemies = game.state()->enemies;
+    QCOMPARE(std::count_if(enemies.begin(), enemies.end(), [](const EnemyState &enemy) {
+        return enemy.alive && enemy.kind == EnemyKind::Miner && enemy.tier == EnemyTier::Normal;
+    }), 40);
+    QCOMPARE(std::count_if(enemies.begin(), enemies.end(), [](const EnemyState &enemy) {
+        return enemy.alive && enemy.kind == EnemyKind::SnowApe && enemy.tier == EnemyTier::Elite;
+    }), 10);
 }
 void LevelTest::manySeedsAndFailureRollback() {
     LevelController c;

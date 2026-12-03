@@ -95,6 +95,7 @@ class InputAndSceneTest final : public QObject {
 
     void sceneRequestsValidateStateAndKeepUnavailableGameStartOnSelection() {
         QtPort::SceneController scenes;
+        QtPort::SceneControllerTestAccess::logoEnteredAt(scenes, 0);
         QString error;
 
         QVERIFY(!scenes.request({QtPort::SceneRequestKind::OpenCharacterSelect, std::nullopt}, 0, &error));
@@ -139,7 +140,7 @@ class InputAndSceneTest final : public QObject {
     void sceneStepAppliesEscAndF4Priority() {
         QtPort::SceneController scenes;
         QString error;
-        QVERIFY(scenes.request({QtPort::SceneRequestKind::BackToMenu, std::nullopt}, 1800, &error));
+        QCOMPARE(scenes.scene(), QtPort::SceneId::MainMenu);
 
         QtPort::InputFrame unknownThenEsc;
         unknownThenEsc.events = {{1, QtPort::InputEventKind::Pressed, std::nullopt, true, {}, true},
@@ -148,7 +149,7 @@ class InputAndSceneTest final : public QObject {
         QVERIFY(scenes.quitRequested());
 
         QtPort::SceneController f4Scenes;
-        QVERIFY(f4Scenes.request({QtPort::SceneRequestKind::BackToMenu, std::nullopt}, 1800, &error));
+        QCOMPARE(f4Scenes.scene(), QtPort::SceneId::MainMenu);
         QtPort::InputFrame f4;
         f4.events = {{1, QtPort::InputEventKind::Pressed, QtPort::InputAction::Quit, true, {}, true}};
         QVERIFY(f4Scenes.step(f4, 1830, &error));
@@ -201,7 +202,7 @@ class InputAndSceneTest final : public QObject {
 
         SceneController invalid;
         QVERIFY(!invalid.enterResult(result, 0, &error));
-        QCOMPARE(invalid.scene(), SceneId::Logo);
+        QCOMPARE(invalid.scene(), SceneId::MainMenu);
         SceneControllerTestAccess::playing(invalid);
         QVERIFY(!invalid.enterResult(GameResult{}, 0, &error));
         QCOMPARE(invalid.scene(), SceneId::Playing);

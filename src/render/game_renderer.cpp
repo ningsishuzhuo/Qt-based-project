@@ -703,7 +703,7 @@ void GameRenderer::drawEffects(QPainter& painter, const GameState& state) const 
     constexpr qreal kMoonRainArrowDrawHeight = 84.0;
     constexpr qint64 kMoonRainArrowFallCycleMs = 420;
     constexpr int kMoonRainArrowCount = 28;
-    constexpr qreal kMoonRainArrowSpawnTopOffset = 210.0;
+    constexpr qreal kMoonRainArrowFallHeight = 210.0;
 
     for (const EffectView& effect : state.effects) {
         if (effect.kind != EffectKind::MoonCharge &&
@@ -741,41 +741,47 @@ void GameRenderer::drawEffects(QPainter& painter, const GameState& state) const 
 
         const qint64 elapsed =
             std::max<qint64>(0, state.nowMs - effect.startedAtMs);
-        const qreal startY =
-            effect.worldPosition.y() - effect.radius -
-            kMoonRainArrowSpawnTopOffset;
-        const qreal endY =
-            effect.worldPosition.y() + effect.radius * 0.15;
-        const qreal fallDistance = endY - startY;
-        if (fallDistance <= 1.0) {
-            continue;
+        constexpr qreal kFullVisualRadius = 165.0;
+        constexpr qreal kGoldenAngle = 2.399963229728653;
+        const qreal radiusScale = std::clamp(effect.radius / kFullVisualRadius, 0.0, 1.0);
+        const int arrowCount = std::max(4, qRound(kMoonRainArrowCount * radiusScale));
+        const qreal fallHeight = kMoonRainArrowFallHeight * (0.5 + 0.5 * radiusScale);
+
+        struct RainArrow {
+            QPointF target;
+            qreal progress;
+        };
+        std::array<RainArrow, kMoonRainArrowCount> arrows;
+        for (int index = 0; index < arrowCount; ++index) {
+            // Equal-area rings and golden-angle spacing spread the landing points across the disk.
+            const qreal angle = index * kGoldenAngle;
+            const qreal ring = std::sqrt((index + 0.5) / arrowCount) * effect.radius * 0.96;
+            const qint64 phaseMs = static_cast<qint64>(
+                hash01(9001u + static_cast<unsigned int>(index) * 131u) * kMoonRainArrowFallCycleMs);
+            const qint64 localMs = (elapsed % kMoonRainArrowFallCycleMs + phaseMs) % kMoonRainArrowFallCycleMs;
+            arrows[index] = {
+                effect.worldPosition + QPointF(std::cos(angle) * ring, std::sin(angle) * ring),
+                static_cast<qreal>(localMs) / kMoonRainArrowFallCycleMs
+            };
         }
 
-        for (int index = 0; index < kMoonRainArrowCount; ++index) {
-            const unsigned int seedBase =
-                9001u + static_cast<unsigned int>(index) * 131u;
-            const qreal angle =
-                hash01(seedBase + 3u) * 6.2831853;
-            const qreal ring =
-                std::sqrt(hash01(seedBase + 5u)) *
-                effect.radius * 0.96;
-            const qreal worldX =
-                effect.worldPosition.x() + std::cos(angle) * ring;
-            const qint64 phaseOffset = static_cast<qint64>(
-                hash01(seedBase + 7u) *
-                static_cast<float>(kMoonRainArrowFallCycleMs));
-            const qint64 local =
-                (elapsed + phaseOffset) % kMoonRainArrowFallCycleMs;
-            const qreal t =
-                static_cast<qreal>(local) /
-                static_cast<qreal>(kMoonRainArrowFallCycleMs);
-            const qreal worldY = startY + fallDistance * t;
+        std::stable_sort(arrows.begin(), arrows.begin() + arrowCount,
+                         [](const RainArrow& left, const RainArrow& right) {
+                             return left.target.y() < right.target.y();
+                         });
+        const qreal effectFade = std::min(1.0, (effect.endsAtMs - state.nowMs) / 120.0);
+        for (int index = 0; index < arrowCount; ++index) {
+            const RainArrow& arrow = arrows[index];
+            const qreal fallProgress = std::min(1.0, arrow.progress / 0.8);
+            const qreal fadeIn = std::min(1.0, arrow.progress / 0.18);
+            const qreal landingFade = std::min(1.0, (1.0 - arrow.progress) / 0.2);
+            const qreal worldY = arrow.target.y() - fallHeight * (1.0 - fallProgress);
 
             drawAtWorldCenter(
                 painter, *m_preparedAssets.moonRainArrow,
-                QPointF(std::round(worldX), std::round(worldY)),
+                QPointF(std::round(arrow.target.x()), std::round(worldY)),
                 QSizeF(kMoonRainArrowDrawWidth, kMoonRainArrowDrawHeight),
-                state.camera, false, 0.0, opacity);
+                state.camera, false, 0.0, opacity * fadeIn * landingFade * effectFade);
         }
     }
 }

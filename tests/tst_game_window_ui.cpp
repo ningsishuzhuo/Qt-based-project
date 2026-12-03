@@ -14,6 +14,8 @@ using namespace QtPort;
 
 namespace QtPort {
 struct GameWindowTestAccess {
+    static MusicTrack musicTrack(const GameWindow &window) { return window.m_musicTrack; }
+
     static UiContext context(const GameWindow &window, qint64 nowMs) {
         return window.makeUiContext(nowMs);
     }
@@ -58,22 +60,13 @@ private:
         window.show();
         window.setFocus();
 
-        QElapsedTimer timeout;
-        timeout.start();
-
-        while (timeout.elapsed() < 3000) {
-            QCoreApplication::processEvents();
-
-            if (window.sceneController().scene() == SceneId::MainMenu) {
-                return true;
-            }
-
-            QTest::qWait(5);
+        if (window.sceneController().scene() == SceneId::MainMenu) {
+            return true;
         }
 
         if (error) {
             *error = QStringLiteral(
-                "Timed out waiting for automatic Logo-to-MainMenu transition."
+                "The window did not start in MainMenu."
             );
         }
 
@@ -130,7 +123,7 @@ private slots:
                 return std::count_if(state.enemies.begin(), state.enemies.end(),
                                      [](const auto &enemy) { return enemy.alive; });
             };
-            QCOMPARE(alive(*controller.gameState()), 6);
+            QCOMPARE(alive(*controller.gameState()), 50);
             const GameResult result{GameOutcome::Defeat, 1830, 4830};
             QVERIFY(controller.enterResult(result, 1830, &error));
             QVERIFY(!controller.request({SceneRequestKind::Restart, {}}, 4829, &error));
@@ -139,7 +132,7 @@ private slots:
             QCOMPARE(controller.scene(), SceneId::Playing);
             QCOMPARE(controller.result().outcome, GameOutcome::None);
             QVERIFY(controller.gameState());
-            QCOMPARE(alive(*controller.gameState()), 6);
+            QCOMPARE(alive(*controller.gameState()), 50);
             QCOMPARE(controller.gameState()->player.character, character);
         }
     }
@@ -381,27 +374,20 @@ private slots:
     void successfulRequestClearsPreviousError() {
         GameWindow window;
         QString error;
-        QVERIFY(!window.requestScene({SceneRequestKind::OpenSettings, std::nullopt}, 0, &error));
+        QVERIFY(!window.requestScene({SceneRequestKind::StartGame, CharacterId::Moon}, 0, &error));
         QVERIFY(!error.isEmpty());
-        QVERIFY(window.requestScene({SceneRequestKind::BackToMenu, std::nullopt}, 1800, &error));
+        QVERIFY(window.requestScene({SceneRequestKind::OpenSettings, std::nullopt}, 0, &error));
         QVERIFY(error.isEmpty());
-        QCOMPARE(window.sceneController().scene(), SceneId::MainMenu);
+        QCOMPARE(window.sceneController().scene(), SceneId::Settings);
     }
 
-    void logoAutomaticallyEntersMainMenu() {
+    void startsDirectlyInMainMenu() {
         GameWindow window;
-
+        QCOMPARE(window.sceneController().scene(), SceneId::MainMenu);
+        QCOMPARE(GameWindowTestAccess::musicTrack(window), MusicTrack::MainMenu);
         window.show();
-        window.setFocus();
-
-        QVERIFY(
-            waitForStep(window, 1800) >= 1800
-        );
-
-        QCOMPARE(
-            window.sceneController().scene(),
-            SceneId::MainMenu
-        );
+        QVERIFY(waitForStep(window, 0) >= 0);
+        QCOMPARE(window.sceneController().scene(), SceneId::MainMenu);
     }
 
     void mainMenuMouseClickOpensCharacterSelect() {
@@ -511,30 +497,11 @@ private slots:
         );
     }
 
-    void logoEscapeWaitsUntilLogoDurationThenCloses() {
+    void mainMenuEscapeClosesWindow() {
         GameWindow window;
-
-        window.show();
-        window.setFocus();
-
-        // Press Escape before the Logo lifecycle reaches 1800 ms.
-        const qint64 logoTime = waitForStep(window, 100);
-        QVERIFY(logoTime >= 0);
-        QVERIFY(logoTime < 1800);
-        QVERIFY(window.isVisible());
-
+        QVERIFY(enterMainMenu(window));
         QTest::keyClick(&window, Qt::Key_Escape);
-
-        // Verify the next simulation step is still before the quit deadline.
-        const qint64 afterEscapeTime = waitForStep(window, logoTime + 1);
-        QVERIFY(afterEscapeTime >= 0);
-        QVERIFY(afterEscapeTime < 1800);
-
-        QCOMPARE(window.sceneController().scene(), SceneId::Logo);
-        QVERIFY(window.isVisible());
-
-        // The A-02 contract requests quit after the Logo duration.
-        QTRY_VERIFY_WITH_TIMEOUT(!window.isVisible(), 2500);
+        QTRY_VERIFY_WITH_TIMEOUT(!window.isVisible(), 1000);
     }
 
     void characterSelectEscapeReturnsToMainMenu() {

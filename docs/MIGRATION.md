@@ -152,7 +152,7 @@ enum class GameOutcome { None, Defeat, Victory };
 using EntityId = quint64;
 struct RuntimeFlags {
     bool infinitePlayerEnergy = false;
-    bool startNormalBattleWithSixEnemies = true;
+    bool startNormalBattleWithSixEnemies = false;
     bool showAuxiliaryHudText = false;
 };
 struct SessionOptions {
@@ -264,7 +264,7 @@ applyStage 先校验整批种类、层级、出生点与阶段，以及命令是
 
 start 只在 Ready 阶段调用，构造 InitialNormal 并通过 applyStage 生成敌人。advance 每步在 updateActors 后调用一次，读取 D 的 phase、存活敌人和结果。无需切换或本局已结束时返回 true。失败返回 false 并填写 error。生成命令应用失败时，A 的出生随机序列恢复到该调用前。
 
-InitialNormal 按 LevelDefinition.wave 的数量与网格参数生成。正式 Icefield 配置为 5×10 网格、40 个普通矿工和 10 个精英大雪猿。默认开启 startNormalBattleWithSixEnemies，D 按实体半径修正障碍碰撞后，仅保留距离玩家最近的最多 6 个存活敌人，其他对象按原版标记死亡；显式设为 false 时，全部 50 个敌人保持存活。成功后 phase=NormalFight。进入 Boss 阶段时始终按配置生成完整的 40 个普通矿工和 10 个精英大雪猿，另生成一个 Boss，不受该初始阶段测试开关影响。
+InitialNormal 按 LevelDefinition.wave 的数量与网格参数生成。正式 Icefield 配置为 5×10 网格、40 个普通矿工和 10 个精英大雪猿。默认关闭 startNormalBattleWithSixEnemies，全部 50 个敌人保持存活。定向测试可显式开启该开关，D 按实体半径修正障碍碰撞后，仅保留距离玩家最近的最多 6 个存活敌人，其他对象标记死亡。成功后 phase=NormalFight。进入 Boss 阶段时始终按配置生成完整的 40 个普通矿工和 10 个精英大雪猿，另生成一个 Boss，不受该初始阶段测试开关影响。
 
 NormalFight 中，advance 在 bossEnabled=true 且非 Boss 存活数严格小于 bossSwitchAliveThreshold 时发出 EnterBoss。正式 Icefield 的阈值为 5。该命令原子替换非 Boss 敌人组为配置中的普通/精英组合，正式配置为 40+10，并生成一个雪山大猿王，phase=BossFight。第二次普通敌人生成使用完整组合。玩家、障碍、既有投射物保持该时刻状态。阶段变化使后续 advance 保持 BossFight，避免重复生成。
 
