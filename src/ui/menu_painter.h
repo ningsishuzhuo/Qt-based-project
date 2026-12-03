@@ -2,14 +2,18 @@
 
 #include "game/game_types.h"
 
+#include <QImage>
 #include <QPointF>
 #include <QRectF>
 #include <QString>
 
-class QImage;
 class QPainter;
 
 namespace QtPort {
+
+namespace detail {
+QImage removeMenuButtonBackground(const QImage& source);
+}
 
 class AssetStore;
 struct GifClip;
@@ -82,8 +86,8 @@ private:
     AssetStore& m_assets;
 
     const QImage* m_background = nullptr;
-    const QImage* m_menuButtons[3] = {nullptr, nullptr, nullptr};
-    const QImage* m_menuHoverButtons[3] = {nullptr, nullptr, nullptr};
+    QImage m_menuButtons[3];
+    QImage m_menuHoverButtons[3];
     const QImage* m_portraits[3] = {nullptr, nullptr, nullptr};
     const QImage* m_characterIcons[3] = {nullptr, nullptr, nullptr};
     const GifClip* m_characterGifs[3] = {nullptr, nullptr, nullptr};

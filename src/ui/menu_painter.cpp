@@ -11,6 +11,7 @@
 #include <QPen>
 
 #include <algorithm>
+#include <vector>
 
 namespace QtPort {
 namespace {
@@ -143,6 +144,57 @@ void drawIconFrame(QPainter& painter, const QRectF& rect) {
 
 } // namespace
 
+QImage detail::removeMenuButtonBackground(const QImage& source) {
+    QImage result = source.convertToFormat(QImage::Format_ARGB32);
+    const int width = result.width();
+    const int height = result.height();
+    if (width == 0 || height == 0) return result;
+
+    std::vector<unsigned char> background(width * height, 0);
+    std::vector<int> queue;
+    auto visit = [&](int x, int y) {
+        const int index = y * width + x;
+        if (background[index]) return;
+        const QRgb pixel = result.pixel(x, y);
+        const int low = std::min({qRed(pixel), qGreen(pixel), qBlue(pixel)});
+        const int high = std::max({qRed(pixel), qGreen(pixel), qBlue(pixel)});
+        const bool matches = low >= 250 && high - low <= 3;
+        if (qAlpha(pixel) == 0 || matches) {
+            background[index] = 1;
+            queue.push_back(index);
+        }
+    };
+    for (int x = 0; x < width; ++x) { visit(x, 0); visit(x, height - 1); }
+    for (int y = 0; y < height; ++y) { visit(0, y); visit(width - 1, y); }
+    for (size_t i = 0; i < queue.size(); ++i) {
+        const int x = queue[i] % width, y = queue[i] / width;
+        if (x > 0) visit(x - 1, y);
+        if (x + 1 < width) visit(x + 1, y);
+        if (y > 0) visit(x, y - 1);
+        if (y + 1 < height) visit(x, y + 1);
+    }
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const int index = y * width + x;
+            const QRgb pixel = result.pixel(x, y);
+            if (background[index]) {
+                result.setPixel(x, y, qRgba(qRed(pixel), qGreen(pixel), qBlue(pixel), 0));
+            } else if (((x > 0 && background[index - 1]) ||
+                        (x + 1 < width && background[index + 1]) ||
+                        (y > 0 && background[index - width]) ||
+                        (y + 1 < height && background[index + width]))) {
+                const int low = std::min({qRed(pixel), qGreen(pixel), qBlue(pixel)});
+                const int high = std::max({qRed(pixel), qGreen(pixel), qBlue(pixel)});
+                if (low >= 245 && high - low <= 3) {
+                    result.setPixel(x, y, qRgba(qRed(pixel), qGreen(pixel), qBlue(pixel),
+                                                  qAlpha(pixel) * (250 - low) / 5));
+                }
+            }
+        }
+    }
+    return result;
+}
+
 MenuPainter::MenuPainter(AssetStore& assets)
     : m_assets(assets) {
 }
@@ -177,25 +229,31 @@ bool MenuPainter::load(QString* error) {
     };
 
     for (int i = 0; i < 3; ++i) {
-        m_menuButtons[i] = m_assets.loadImage(
+        const QImage* normal = m_assets.loadImage(
             normalPaths[i], Transparency::Alpha, &loadError);
 
-        if (!m_menuButtons[i]) {
+        if (!normal) {
             if (error) {
                 *error = loadError;
             }
             return false;
         }
 
-        m_menuHoverButtons[i] = m_assets.loadImage(
+        m_menuButtons[i] = detail::removeMenuButtonBackground(*normal);
+
+        const QImage* hover = m_assets.loadImage(
             hoverPaths[i], Transparency::Alpha, &loadError);
 
-        if (!m_menuHoverButtons[i]) {
+        if (!hover) {
             if (error) {
                 *error = loadError;
             }
             return false;
         }
+
+        // Black in the hover artwork is also part of the lettering.
+        // Preserve it until foreground and background can be distinguished.
+        m_menuHoverButtons[i] = *hover;
 
         m_portraits[i] = m_assets.loadImage(
             kCharacterPortraitPaths[i], Transparency::Alpha, &loadError);
@@ -367,8 +425,8 @@ void MenuPainter::drawMainMenu(
         const bool hovered = rect.contains(pointerLogical);
 
         const QImage* image = hovered
-            ? m_menuHoverButtons[i]
-            : m_menuButtons[i];
+            ? &m_menuHoverButtons[i]
+            : &m_menuButtons[i];
 
         if (image) {
             QRectF destination = rect;
