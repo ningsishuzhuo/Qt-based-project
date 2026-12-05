@@ -11,12 +11,12 @@
 | A-02 | 统一输入帧、坐标变换、场景请求和 30 ms 调度 | 已实现并合入 |
 | A-03～A-05 | 关卡定义与阶段调度、单敌人最小流程、默认正式冰原与各模块集成 | 已实现并合入 |
 | B-01～B-04 | 图片/GIF/字体服务、场景与游戏绘制、HUD、技能及结果画面 | 已实现并合入 |
-| B-05 | 视觉回归修复和证据 | 已合入，#17 已关闭。剩余对照见 [B-05 报告](B05_VISUAL_REGRESSION_REPORT.md) |
+| B-05 | 视觉回归修复和证据 | 已合入，#17 已关闭。剩余对照见 [B-05 报告](archive/reports/B05_VISUAL_REGRESSION_REPORT.md) |
 | C-01～C-03 | 页面交互、音频、设置、开场与结算 | 已实现并合入 |
-| C-04 | Windows 流程与本机临时 Debug 包验收报告 | 已合入，#21 已关闭。见 [C-04 报告](C-04-ACCEPTANCE-REPORT.md) |
+| C-04 | Windows 流程与本机临时 Debug 包验收报告 | 已合入，#21 已关闭。见 [C-04 报告](archive/reports/C-04-ACCEPTANCE-REPORT.md) |
 | D-01～D-04 | 共用类型、游戏会话、战斗、敌人 AI 和角色机制 | 已实现并合入 |
-| D-05 | 逻辑回归测试与扩展入口报告 | PR #52 已合入，使用 `Refs #26`，#26 仍开放。见 [D-05 报告](D05_LOGIC_REGRESSION_REPORT.md) |
-| A-06 | 审计、扩展演练、打包及交付汇总 | 本分支交付，正式包实机验收待完成。见 [交付汇总](A06_DELIVERY_SUMMARY.md) |
+| D-05 | 逻辑回归测试与扩展入口报告 | PR #52 已合入，使用 `Refs #26`，#26 仍开放。见 [D-05 报告](archive/reports/D05_LOGIC_REGRESSION_REPORT.md) |
+| A-06 | 审计、扩展演练、打包及交付汇总 | 本分支交付，正式包实机验收待完成。见 [交付汇总](archive/reports/A06_DELIVERY_SUMMARY.md) |
 
 以下契约记录公共声明、所有权与调用顺序。具体实现以仓库头文件及调用方为准。
 
@@ -458,9 +458,9 @@ if (!sceneController.request(back, nowMs, &error)) {
 
 原版 UpdateIcefieldNormalWaveLifecycle 直接返回 false，实际阶段切换按 UpdateEnemyAI 调用链提取。六敌人开关保留默认开启，单敌人配置用于最小流程联调。素材路径与哈希见 [asset-baseline.json](asset-baseline.json)。
 
-A-01 按类型、参数、单位、返回值、所有权、有效期和调用顺序审核。后续实现任务覆盖短点击、追赶输入、失焦蓄力、缩放瞄准、重复重绘、Boss 切换、结果延时与 Esc/F4、切角色与重开清理，并按实际设备检查音频和部署。执行结果记录到 [ACCEPTANCE.md](ACCEPTANCE.md)。
+A-01 按类型、参数、单位、返回值、所有权、有效期和调用顺序审核。后续实现任务覆盖短点击、追赶输入、失焦蓄力、缩放瞄准、重复重绘、Boss 切换、结果延时与 Esc/F4、切角色与重开清理，并按实际设备检查音频和部署。执行结果记录到 [ACCEPTANCE.md](archive/reports/ACCEPTANCE.md)。
 
-固定原版源码仍是契约参照。当前实测证据及剩余原版对照项目见 [A-06 交付汇总](A06_DELIVERY_SUMMARY.md)。
+固定原版源码仍是契约参照。当前实测证据及剩余原版对照项目见 [A-06 交付汇总](archive/reports/A06_DELIVERY_SUMMARY.md)。
 
 ## 12. A-01 下游契约核验记录
 

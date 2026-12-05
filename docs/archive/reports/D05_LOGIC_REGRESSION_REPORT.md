@@ -4,7 +4,7 @@
 
 - Qt 仓库基线：`main` / `d8a5b4119ef9058e8a54de7f3d7ac42579407fd6`（D-01 至 D-04、A-05 已合并）。
 - 原版基线：`ningsishuzhuo/Final-Project`，固定提交 `94b4ce9b1199c6e64d448755084850acd9769a5a`。
-- 依据：`docs/tasks/D_COMBAT_AI.md` 的 D-05、`docs/MIGRATION.md`、A-05 场景集成测试，以及 `src/game/game_session.cpp`、`src/game/level/level_controller.cpp` 和 `tests/tst_game_session.cpp`。
+- 依据：`docs/archive/tasks/D_COMBAT_AI.md` 的 D-05、`docs/MIGRATION.md`、A-05 场景集成测试，以及 `src/game/game_session.cpp`、`src/game/level/level_controller.cpp` 和 `tests/tst_game_session.cpp`。
 - 本次生产代码没有发现需要改动的 D-05 回归问题；只扩展了会话重开测试，并形成此报告。未调整玩法数值、敌人生成或 A 的阶段调度。
 - **交付状态：部分完成，PR 关联为 `Refs #26`。** 完整实战与原版运行对照，以及沿真实选角/关卡生成路径验证新角色或敌人不需修改窗口主循环，仍待补齐；这些证据补齐前 Issue 保持开启。
 
@@ -43,7 +43,7 @@
 - 新角色从 `CharacterId`、`characterDefinition()` 和 `GameSession` 角色行为接入；新敌人从 `EnemyKind`/`EnemyTier`、`enemyDefinition()`、敌人运行时更新及对应命中规则接入。状态通过 `const GameState` 供 A/B/C 读取。
 - A 继续独占 `InputFrame`、统一时间、`SceneController` 和 `LevelController` 波次调度；D 只提供 `GameSession` 逻辑更新、阶段应用和结果查询。
 - B 只读取已完成逻辑步的状态绘制，不因绘图推进游戏；C 处理场景/结果页面，不另建战斗逻辑。
-- 本报告未验证“新增角色或敌人无需修改窗口主循环”的实际扩展演练；该项留给 A-06 按 `docs/tasks/A_ENGINE_LEVELS.md` 验收。
+- 本报告未验证“新增角色或敌人无需修改窗口主循环”的实际扩展演练；该项留给 A-06 按 `docs/archive/tasks/A_ENGINE_LEVELS.md` 验收。
 
 ## 验证记录与未执行项
 

@@ -1,16 +1,16 @@
 # 第一阶段任务顺序与 Issue 完成指南
 
-先看本页确定任务顺序，再按 [协作流程](../CONTRIBUTING.md) 提交代码。
-安装与构建命令见 [构建与运行](BUILDING.md)，各项任务的详细要求见 [任务文档](tasks/)。
+先看本页确定任务顺序，再按 [协作流程](../../../CONTRIBUTING.md) 提交代码。
+安装与构建命令见 [构建与运行](../../BUILDING.md)，各项任务的详细要求见 [任务文档](.)。
 
 ## 1. 分工与审核
 
 | 模块 | 负责人 | 审核安排 | 任务 |
 | --- | --- | --- | --- |
-| A：工程、关卡与集成 | ningsishuzhuo | 见下方逐项安排 | [A-01 至 A-06](tasks/A_ENGINE_LEVELS.md) |
-| B：绘图与资源 | xxxzjsj | 见下方逐项安排 | [B-01 至 B-05](tasks/B_RENDERING_ASSETS.md) |
-| C：界面与音频 | Something710 | 见下方逐项安排 | [C-01 至 C-04](tasks/C_UI_AUDIO.md) |
-| D：战斗与 AI | sofer-ui | 见下方逐项安排 | [D-01 至 D-05](tasks/D_COMBAT_AI.md) |
+| A：工程、关卡与集成 | ningsishuzhuo | 见下方逐项安排 | [A-01 至 A-06](A_ENGINE_LEVELS.md) |
+| B：绘图与资源 | xxxzjsj | 见下方逐项安排 | [B-01 至 B-05](B_RENDERING_ASSETS.md) |
+| C：界面与音频 | Something710 | 见下方逐项安排 | [C-01 至 C-04](C_UI_AUDIO.md) |
+| D：战斗与 AI | sofer-ui | 见下方逐项安排 | [D-01 至 D-05](D_COMBAT_AI.md) |
 
 共 20 项任务，已建立 [GitHub Issues](https://github.com/ningsishuzhuo/Qt-based-project/issues)。
 例如 A-02 是计划内任务编号，对应的 GitHub Issue 是 #8；提交 PR 时使用 GitHub 的数字编号。
@@ -66,7 +66,7 @@ B 同时开始 [B-01（#13）](https://github.com/ningsishuzhuo/Qt-based-project
 C、D 先阅读各自原版代码；A-01 合并后展开基础实现。
 
 注意：
-- D-01 先提供共用游戏/关卡类型，A-02 再提供输入、坐标与场景基础，A-03 同时基于 D-01 提供关卡配置。A-04/A-05 在同一个 SceneController 分阶段组装已实现模块，交付边界见 [公共契约](MIGRATION.md#1-已有能力与计划接口)。
+- D-01 先提供共用游戏/关卡类型，A-02 再提供输入、坐标与场景基础，A-03 同时基于 D-01 提供关卡配置。A-04/A-05 在同一个 SceneController 分阶段组装已实现模块，交付边界见 [公共契约](../../MIGRATION.md#1-已有能力与交付状态)。
 - A-04 显式使用 --minimal 选择 IcefieldMinimal，击败单敌人后 Esc 返回；正式关卡和胜负流程在 A-05 验证。
 - C-01 可以先准备页面布局和请求信号，正式接入需要 B-01、A-02，以及 D-01 的角色定义。
 - D-03 与 D-04 可以按职责推进；B、C 根据已约定并就绪的状态接口接入。
@@ -86,7 +86,7 @@ VS Code 可以用于编写、构建、调试和提交本项目。需要另外安
 | GitHub Issues、Pull Requests、Actions | 跟踪任务、审核和自动检查 |
 
 本项目团队开发与 Windows/Linux CI 统一使用 Qt 6.12.0。Windows 使用 MSVC 2022 64-bit Qt 套件和对应的 C++ 编译器。
-Qt 的 MSVC 库不能与 MinGW 编译器混用。完整依赖要求见 [BUILDING.md](BUILDING.md)。
+Qt 的 MSVC 库不能与 MinGW 编译器混用。完整依赖要求见 [BUILDING.md](../../BUILDING.md)。
 
 首次使用：
 1. 安装上述依赖，克隆仓库。
@@ -96,7 +96,7 @@ Qt 的 MSVC 库不能与 MinGW 编译器混用。完整依赖要求见 [BUILDING
 5. CMake 找不到 Qt 时，按构建说明设置 CMAKE_PREFIX_PATH。
 6. 构建并运行 final_project_qt，确认当前工程可以启动后再开始任务。
 
-仅安装编辑器和扩展不能编译 Qt 程序。构建命令、程序位置和测试方式统一查看 [BUILDING.md](BUILDING.md)。
+仅安装编辑器和扩展不能编译 Qt 程序。构建命令、程序位置和测试方式统一查看 [BUILDING.md](../../BUILDING.md)。
 
 ## 4. 一个 Issue 从开始到关闭
 
@@ -130,7 +130,7 @@ git switch -c feat/a02-input-scenes
 
 ### 第四步：提交、推送并创建 PR
 
-按 [协作流程](../CONTRIBUTING.md) 选择实际修改的文件提交并推送。
+按 [协作流程](../../../CONTRIBUTING.md) 选择实际修改的文件提交并推送。
 在 GitHub 创建 PR，base 选 main，compare 选当前任务分支。
 
 PR 正文至少包含：

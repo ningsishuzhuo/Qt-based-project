@@ -17,13 +17,13 @@
 
 | 项目 | 操作/证据 | 结论/限制 |
 | --- | --- | --- |
-| 主菜单与字体 | Qt Windows 运行并截图，`evidence/b05/qt_main_menu.png` | 画面清晰，按钮与标题未见错位；仅覆盖这张窗口尺寸 |
-| 失败结算 `GAME OVER` | 在实际冰原战斗中 HP 归零并截图，`evidence/b05/qt_result_game_over.png` | 标题、灰白颜色、背景上的战斗画面和底部“按任意键返回”可见；用户实测未发现错位，符合对照 ZIP 中 `level_map_hud.cpp` 的主要常量 |
-| 胜利结算 `VICTORY` | 用户完成实机通关并截图，`evidence/b05/qt_result_victory.png` | 标题显示居中、灰白，未见明显缩放错位；角色与标题重叠属于战斗场景先绘、结算字后绘的层级表现。底部返回提示在该截图不清晰，不能据此宣称完全一致 |
-| HUD/小地图 | 实际打开小地图，截图 `evidence/b05/qt_minimap_hud.png`；之前实机观察了 HP/护甲/能量与大招图标 | 主要布局和标记规则与对照版代码一致，大招激活/冷却动画已由用户实测；原版同步截图尚缺 |
-| 敌人替换 | 击杀约两名敌人，截图 `evidence/b05/qt_enemy_transition.jpg` | Qt 默认六敌人开关 `true`；剩余存活数低于 5 后进入 Boss 阶段，替换敌人并生成完整 40 普通 + 10 精英 + Boss（依据当前公共契约）；这是正常阶段切换，不是仅仅可见性轮换 |
+| 主菜单与字体 | Qt Windows 运行并截图，`../evidence/b05/qt_main_menu.png` | 画面清晰，按钮与标题未见错位；仅覆盖这张窗口尺寸 |
+| 失败结算 `GAME OVER` | 在实际冰原战斗中 HP 归零并截图，`../evidence/b05/qt_result_game_over.png` | 标题、灰白颜色、背景上的战斗画面和底部“按任意键返回”可见；用户实测未发现错位，符合对照 ZIP 中 `level_map_hud.cpp` 的主要常量 |
+| 胜利结算 `VICTORY` | 用户完成实机通关并截图，`../evidence/b05/qt_result_victory.png` | 标题显示居中、灰白，未见明显缩放错位；角色与标题重叠属于战斗场景先绘、结算字后绘的层级表现。底部返回提示在该截图不清晰，不能据此宣称完全一致 |
+| HUD/小地图 | 实际打开小地图，截图 `../evidence/b05/qt_minimap_hud.png`；之前实机观察了 HP/护甲/能量与大招图标 | 主要布局和标记规则与对照版代码一致，大招激活/冷却动画已由用户实测；原版同步截图尚缺 |
+| 敌人替换 | 击杀约两名敌人，截图 `../evidence/b05/qt_enemy_transition.jpg` | Qt 默认六敌人开关 `true`；剩余存活数低于 5 后进入 Boss 阶段，替换敌人并生成完整 40 普通 + 10 精英 + Boss（依据当前公共契约）；这是正常阶段切换，不是仅仅可见性轮换 |
 | 动画/镜头/缩放/遮挡 | 用户在 Debug/Release 下进入冰原、移动、释放技能和调整窗口；提供实机视频/截图 | 已覆盖主要运行场景，未报告明显错位；不同 DPI、所有角色动画和原版同步逐帧比较仍未完成 |
-| 透明边缘 | 游戏截图、原始 PNG/BlackKey 像素比较 `evidence/b05/analysis_moon_death_alpha_comparison.png`（**分析图，非桌面实拍**） | 已定点改用原生 Alpha 并新增渲染回归测试（10/10 通过）；修改后的死亡场景桌面实际观感仍待确认 |
+| 透明边缘 | 游戏截图、原始 PNG/BlackKey 像素比较 `../evidence/b05/analysis_moon_death_alpha_comparison.png`（**分析图，非桌面实拍**） | 已定点改用原生 Alpha 并新增渲染回归测试（10/10 通过）；修改后的死亡场景桌面实际观感仍待确认 |
 
 截图中的逻辑画布采用等比缩放；当前两张最新截图均为 1204×947 的 Windows Qt 窗口画面。截图不是原版与 Qt 的同场景并排比较，不支持“全画面逐像素一致”结论。
 
@@ -63,7 +63,7 @@
 
 ## 六、提交与移交 A-06
 
-- 本报告和真实桌面截图应添加为 `docs/B05_VISUAL_REGRESSION_REPORT.md`、`docs/evidence/b05/*`。
+- 本报告和真实桌面截图应添加为 `docs/archive/reports/B05_VISUAL_REGRESSION_REPORT.md`、`docs/archive/evidence/b05/`。
 - 建议只提交 6 个上表源码/测试修改，以及本报告和证据；不要提交构建目录、原版 ZIP、审计压缩包或临时补丁。
 - 检查：`git diff --cached --check`；确认 `git diff --cached --stat` 只含 B-05 文件。
 - B-05 PR 需关联该任务对应 Issue（编号尚未提供），**只请求 `@ningsishuzhuo` 审核**。报告明确交 A-06 做最终汇总，不宣称已合并/已交接。
@@ -73,4 +73,4 @@
 - 应用 `b05-alpha-targeted-death-outlines.patch` 后，新增的渲染测试最初因缺少 `render/sprite_draw.h` 声明导致编译失败；补齐 include 后再次编译成功。此处只记录过程，不将修复前失败视为最终结果。
 - 最终 `cmake --build build-b05 --parallel 4` 成功，`ctest --test-dir build-b05 --output-on-failure` **10/10 通过，0 失败，总计 59.21 秒**；`git diff --check` 无输出。
 - 已通过源码/自动化证据：三名主角死亡图的原生 Alpha 不透明黑色像素能进入 `GameRenderer` 的最终画面；岩石、破损矿车及爱神十字架的模式变更已经编译，但没有新增逐素材桌面截图。
-- 用户已上传 `VICTORY` 真实桌面截图（`docs/evidence/b05/qt_result_victory.png`）。该截图不代替透明修复后的死亡素材实拍。
+- 用户已上传 `VICTORY` 真实桌面截图（`docs/archive/evidence/b05/qt_result_victory.png`）。该截图不代替透明修复后的死亡素材实拍。

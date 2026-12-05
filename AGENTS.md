@@ -4,7 +4,7 @@
 - [架构规范](docs/ARCHITECTURE.md)
 - [编码与验收规范](docs/CODING_STANDARD.md)
 - [现有接口](docs/MIGRATION.md)
-- [任务顺序与审核安排](docs/WORKFLOW.md)
+- [任务顺序与审核安排](docs/archive/tasks/WORKFLOW.md)
 - [协作流程](CONTRIBUTING.md)
 
 ## 执行要求

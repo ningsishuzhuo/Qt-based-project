@@ -3,7 +3,7 @@
 适用范围：恢复原游戏功能。新代码遵守本规范，修改旧代码时整理相关部分，不进行无关的大规模重构。
 
 本文件规定职责与依赖；实际公共接口统一记录在 [MIGRATION.md](MIGRATION.md)。
-代码写法和验收要求见 [CODING_STANDARD.md](CODING_STANDARD.md)，任务顺序见 [WORKFLOW.md](WORKFLOW.md)。
+代码写法和验收要求见 [CODING_STANDARD.md](CODING_STANDARD.md)，任务顺序见 [WORKFLOW.md](archive/tasks/WORKFLOW.md)。
 
 ## 1. 模块职责
 

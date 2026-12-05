@@ -19,7 +19,7 @@ git clone https://github.com/ningsishuzhuo/Qt-based-project.git
 cd Qt-based-project
 ```
 
-VS Code：安装 C/C++、CMake Tools 扩展，打开整个仓库文件夹，选择与 Qt 套件匹配的编译器。也可直接在已配置 Qt 与编译器环境的集成终端使用下方命令。编辑器扩展不能替代 Qt、CMake 和编译器安装；首次操作步骤见 [任务推进指南](WORKFLOW.md#3-vs-code-可以完成开发)。
+VS Code：安装 C/C++、CMake Tools 扩展，打开整个仓库文件夹，选择与 Qt 套件匹配的编译器。也可直接在已配置 Qt 与编译器环境的集成终端使用下方命令。编辑器扩展不能替代 Qt、CMake 和编译器安装；首次操作步骤见 [任务推进指南](archive/tasks/WORKFLOW.md#3-vs-code-可以完成开发)。
 
 Qt Creator：打开根目录 `CMakeLists.txt`，选择匹配编译器的 Qt 6 Kit，构建并运行 `final_project_qt`。
 
@@ -43,7 +43,7 @@ macOS CI 由 [qt-macos-b03.yml](../.github/workflows/qt-macos-b03.yml) 运行，
 
 默认运行 `final_project_qt`，依次进入 Logo、主菜单、选角和冰原正式关卡。`final_project_qt --minimal` 保留单敌人联调路径，可选择 Moon 进入冰原、击败矿工并按 Esc 返回菜单。
 
-构建时自动把 `assets` 复制到程序旁边，程序通过自身目录定位资源。素材校验使用 `python3 tools/verify_assets.py`（Windows 也可用 `python`）。当前交付验证范围见 [A-06 交付汇总](A06_DELIVERY_SUMMARY.md)。
+构建时自动把 `assets` 复制到程序旁边，程序通过自身目录定位资源。素材校验使用 `python3 tools/verify_assets.py`（Windows 也可用 `python`）。当前交付验证范围见 [A-06 交付汇总](archive/reports/A06_DELIVERY_SUMMARY.md)。
 
 Windows 构建会在各配置的 10 个测试程序输出目录旁部署对应的 Qt DLL 和 offscreen 平台插件。独立的 `missing_assets_tests` 目录只部署测试运行依赖，保留缺素材测试所需的目录状态。Windows CI 清除 Qt SDK 的 PATH 条目和 Qt/QML 路径变量后，分别运行 Debug 和 Release 的全部 CTest。
 
@@ -71,4 +71,4 @@ cmake --build build-release --parallel 2
 bash tools/package_macos.sh --build-dir build-release --out-dir dist/FinalProjectQt-macos --qt-prefix "$QT_PREFIX"
 ```
 
-[打包脚本](../tools/package_macos.sh) 会替换输出目录，使用 `macdeployqt` 部署依赖，将素材放入 App 并建立相对链接，执行 ad hoc 签名和校验。在可用图形会话中打开 `dist/FinalProjectQt-macos/FinalProjectQt.app`。桌面实测状态见 [A-06 交付汇总](A06_DELIVERY_SUMMARY.md)。
+[打包脚本](../tools/package_macos.sh) 会替换输出目录，使用 `macdeployqt` 部署依赖，将素材放入 App 并建立相对链接，执行 ad hoc 签名和校验。在可用图形会话中打开 `dist/FinalProjectQt-macos/FinalProjectQt.app`。桌面实测状态见 [A-06 交付汇总](archive/reports/A06_DELIVERY_SUMMARY.md)。
